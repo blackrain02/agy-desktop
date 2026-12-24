@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { snapshot } from '../lib/store'
+import { contextLoading, loadingSession, snapshot } from '../lib/store'
 import { contextUsage, formatTokens } from '../lib/context'
 import { t } from '../lib/i18n'
 
 const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
 
 const info = computed(() => contextUsage(snapshot.value?.usage))
+const pending = computed(() => !info.value && (contextLoading.value || loadingSession.value))
 const clampedPercent = computed(() => Math.max(0, Math.min(100, info.value?.percent ?? 0)))
 const CIRCUMFERENCE = 2 * Math.PI * 6
 const dashOffset = computed(() => CIRCUMFERENCE * (1 - clampedPercent.value / 100))
@@ -29,7 +30,18 @@ const tooltip = computed(() => {
 
 <template>
   <div
-    v-if="info"
+    v-if="pending"
+    class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/70 bg-panel2/40 px-2 py-1.5"
+    :class="compact ? 'px-1.5' : 'px-2.5'"
+    data-context-meter-skeleton
+  >
+    <svg width="14" height="14" viewBox="0 0 16 16" class="shrink-0 -rotate-90" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" class="text-border opacity-40" />
+    </svg>
+    <span class="skeleton h-2.5 w-16 rounded-full"></span>
+  </div>
+  <div
+    v-else-if="info"
     class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[10.5px]"
     :class="[tone, compact ? 'px-1.5' : 'px-2.5']"
     :title="tooltip"

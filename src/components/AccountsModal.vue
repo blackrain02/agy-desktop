@@ -221,12 +221,31 @@ async function submitSave() {
             </div>
 
             <!-- loading -->
-            <div
-              v-if="accountsLoading && accounts.length === 0"
-              class="flex items-center justify-center gap-2 py-10 text-xs text-muted"
-            >
-              <LoaderCircle class="spin h-4 w-4" />
-              {{ t('loading') }}
+            <div v-if="accountsLoading && accounts.length === 0" class="flex flex-col gap-3">
+              <div
+                v-for="i in 2"
+                :key="i"
+                class="rounded-2xl border border-border bg-panel2/40 p-4"
+              >
+                <div class="flex items-start gap-3">
+                  <div class="skeleton h-9 w-9 shrink-0 rounded-xl"></div>
+                  <div class="min-w-0 flex-1">
+                    <div class="skeleton h-3.5 w-32 max-w-full"></div>
+                    <div class="skeleton mt-2 h-2.5 w-40 max-w-full"></div>
+                  </div>
+                  <div class="skeleton h-7 w-16 shrink-0 rounded-lg"></div>
+                </div>
+                <div class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5">
+                  <div v-for="j in 4" :key="j">
+                    <div class="mb-1 flex items-center justify-between gap-2">
+                      <div class="skeleton h-2.5 w-20"></div>
+                      <div class="skeleton h-2.5 w-8"></div>
+                    </div>
+                    <div class="skeleton h-1.5 w-full rounded-full"></div>
+                    <div class="skeleton mt-1.5 h-2 w-16"></div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <!-- empty -->

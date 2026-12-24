@@ -572,6 +572,16 @@ input {
     stroke 0.25s ease;
 }
 
+/* right-side changes drawer */
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.drawer-enter-from,
+.drawer-leave-to {
+  transform: translateX(100%);
+}
+
 /* chat parts (agent text, tool calls, thoughts, plans) entering as they stream */
 .part-in {
   animation: part-in 0.2s ease both;

@@ -3,6 +3,7 @@
 mod accounts;
 mod acp;
 mod config;
+mod git;
 mod gui;
 mod server;
 mod session;

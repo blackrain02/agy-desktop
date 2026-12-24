@@ -153,8 +153,14 @@ async function chooseExisting(path: string) {
               <div
                 class="min-h-[180px] flex-1 overflow-y-auto rounded-xl border border-border bg-code-bg/60 p-1.5"
               >
-                <div v-if="loading" class="px-3 py-6 text-center text-xs text-muted">
-                  {{ t('loading') }}
+                <div v-if="loading" class="flex flex-col gap-1 p-1">
+                  <div v-for="i in 7" :key="i" class="flex items-center gap-2 px-2.5 py-1.5">
+                    <div class="skeleton h-3.5 w-3.5 shrink-0 rounded"></div>
+                    <div
+                      class="skeleton h-3"
+                      :style="{ width: 24 + ((i * 17) % 48) + '%' }"
+                    ></div>
+                  </div>
                 </div>
                 <div
                   v-else-if="error"

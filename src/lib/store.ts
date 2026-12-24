@@ -53,6 +53,49 @@ export const voiceLive = ref<{ level: number; text: string; language?: string | 
 })
 export const appUpdate = ref<any | null>(null)
 export const appUpdating = ref(false)
+export const contextLoading = ref(false)
+export const changesOpen = ref(false)
+export const gitStatus = ref<any | null>(null)
+export const gitStatusLoading = ref(false)
+export const gitStatusRefreshing = ref(false)
+export const gitStatusError = ref<string | null>(null)
+
+export async function refreshGitStatus() {
+  const cwd = activeProject.value
+  if (!cwd) {
+    gitStatus.value = null
+    return
+  }
+  if (!gitStatus.value) gitStatusLoading.value = true
+  gitStatusRefreshing.value = true
+  try {
+    const res = await api.get<any>(`/api/git/status?cwd=${encodeURIComponent(cwd)}`)
+    if (activeProject.value !== cwd) return
+    gitStatus.value = res
+    gitStatusError.value = null
+  } catch (e: any) {
+    if (activeProject.value !== cwd) return
+    gitStatusError.value = e?.message || String(e)
+  } finally {
+    if (activeProject.value === cwd) {
+      gitStatusLoading.value = false
+      gitStatusRefreshing.value = false
+    }
+  }
+}
+
+export function toggleChanges() {
+  changesOpen.value = !changesOpen.value
+  if (changesOpen.value) void refreshGitStatus()
+}
+
+function resetGitStatus() {
+  gitStatus.value = null
+  gitStatusError.value = null
+  gitStatusLoading.value = false
+  gitStatusRefreshing.value = false
+  void refreshGitStatus()
+}
 
 export const activeAccountName = computed(() => accountsData.value?.active || '')
 export const activeAccountEmail = computed(() => {
@@ -264,6 +307,7 @@ export async function refreshSessions() {
 export function startNewDraft() {
   snapshot.value = null
   permissions.value = []
+  contextLoading.value = false
   syncDraftFromConfig()
   focusTick.value++
 }
@@ -274,6 +318,7 @@ export async function loadSession(sessionId: string) {
   const previous = snapshot.value
   loadingSession.value = true
   permissions.value = []
+  contextLoading.value = false
   snapshot.value = null
   try {
     const snap = await api.post<Snapshot>('/api/sessions/load', { cwd, sessionId })
@@ -285,9 +330,13 @@ export async function loadSession(sessionId: string) {
     if (snap.mode) draftMode.value = snap.mode
     if (snap.thoughtLevel) draftThought.value = snap.thoughtLevel
     if (snap.models?.length) availableModels.value = snap.models
-    if (!snap.usage) void pollSessionUsage(snap.sessionId)
+    if (!snap.usage) {
+      contextLoading.value = true
+      void pollSessionUsage(snap.sessionId)
+    }
   } catch (e: any) {
     snapshot.value = previous
+    contextLoading.value = false
     toast(e?.message || String(e), 'error')
   } finally {
     loadingSession.value = false
@@ -298,19 +347,25 @@ export async function loadSession(sessionId: string) {
 // where that event can arrive before the UI stores the loaded snapshot. Poll a few
 // times as a safety net so the context meter always fills in for resumed sessions.
 async function pollSessionUsage(sessionId: string) {
-  for (let i = 0; i < 10; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 900))
-    if (snapshot.value?.sessionId !== sessionId) return
-    if (snapshot.value?.usage) return
-    try {
-      const live = await api.get<any>(`/api/sessions/${encodeURIComponent(sessionId)}`)
+  try {
+    for (let i = 0; i < 10; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 900))
       if (snapshot.value?.sessionId !== sessionId) return
-      if (live?.usage && snapshot.value) {
-        snapshot.value.usage = live.usage
-        return
+      if (snapshot.value?.usage) return
+      try {
+        const live = await api.get<any>(`/api/sessions/${encodeURIComponent(sessionId)}`)
+        if (snapshot.value?.sessionId !== sessionId) return
+        if (live?.usage && snapshot.value) {
+          snapshot.value.usage = live.usage
+          return
+        }
+      } catch {
+        // session may have been closed meanwhile
       }
-    } catch {
-      // session may have been closed meanwhile
+    }
+  } finally {
+    if (snapshot.value?.sessionId === sessionId || !snapshot.value) {
+      contextLoading.value = false
     }
   }
 }
@@ -444,6 +499,7 @@ export async function selectProject(path: string) {
   sessions.value = []
   refreshSessions()
   refreshModels()
+  resetGitStatus()
 }
 
 export async function addProject(path: string) {
@@ -455,6 +511,7 @@ export async function addProject(path: string) {
   startNewDraft()
   await refreshSessions()
   await refreshModels()
+  resetGitStatus()
 }
 
 export async function removeProject(path: string) {
@@ -467,6 +524,7 @@ export async function removeProject(path: string) {
     startNewDraft()
     refreshSessions()
     refreshModels()
+    resetGitStatus()
   }
 }
 
@@ -681,7 +739,10 @@ async function handleEvent(ev: any) {
   const snap = snapshot.value
   switch (ev.type) {
     case 'session/update':
-      if (snap && ev.sessionId === snap.sessionId) applyUpdate(snap, ev.update)
+      if (snap && ev.sessionId === snap.sessionId) {
+        applyUpdate(snap, ev.update)
+        if (ev.update?.sessionUpdate === 'usage_update') contextLoading.value = false
+      }
       if (
         ev.update?.sessionUpdate === 'available_commands_update' &&
         Array.isArray(ev.update.availableCommands) &&
@@ -752,6 +813,7 @@ async function handleEvent(ev: any) {
           .catch(() => {})
       }
       refreshSessions()
+      void refreshGitStatus()
       break
     }
     case 'session/config':
@@ -821,6 +883,7 @@ export async function initApp() {
   )
   await refreshStatus()
   await Promise.all([refreshSessions(), refreshModels(), loadAccounts()])
+  void refreshGitStatus()
   void checkAppUpdate(false)
 }
 

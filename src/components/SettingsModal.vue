@@ -47,6 +47,9 @@ const usageText = ref('')
 const usageLoading = ref(false)
 const updateBusy = ref(false)
 const updateOutput = ref('')
+const statusRefreshing = ref(false)
+const updateCheckBusy = ref(false)
+const devicesLoading = ref(false)
 const voiceDevices = ref<string[]>([])
 const manageTab = ref<'mcp' | 'plugins' | 'agents'>('mcp')
 const manageLoading = ref(false)
@@ -98,11 +101,33 @@ watch(tab, (v) => {
 })
 
 async function loadDevices() {
+  devicesLoading.value = true
   try {
     const res = await api.get('/api/voice/devices')
     voiceDevices.value = Array.isArray(res.devices) ? res.devices : []
   } catch {
     voiceDevices.value = []
+  } finally {
+    devicesLoading.value = false
+  }
+}
+
+async function refreshAgyStatus() {
+  statusRefreshing.value = true
+  try {
+    await refreshStatus()
+  } finally {
+    statusRefreshing.value = false
+  }
+}
+
+async function runCheckUpdate() {
+  if (updateCheckBusy.value) return
+  updateCheckBusy.value = true
+  try {
+    await checkAppUpdate(true)
+  } finally {
+    updateCheckBusy.value = false
   }
 }
 
@@ -473,7 +498,9 @@ async function doLogout() {
                     </div>
                     <div>
                       <label class="mb-1.5 block text-xs font-medium">{{ t('voiceInputDeviceLabel') }}</label>
+                      <div v-if="devicesLoading" class="skeleton h-[34px] w-full rounded-lg"></div>
                       <select
+                        v-else
                         :value="form.voiceInputDevice || ''"
                         class="w-full rounded-lg border border-border bg-panel2 px-3 py-2 text-xs outline-none focus:border-accent/50"
                         @change="form.voiceInputDevice = ($event.target as HTMLSelectElement).value || null"
@@ -593,7 +620,9 @@ async function doLogout() {
                   </div>
                   <div class="mb-5">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('agentLabel') }}</label>
+                    <div v-if="agentsLoading" class="skeleton h-[34px] w-full rounded-lg"></div>
                     <select
+                      v-else
                       :value="form.agent || ''"
                       class="w-full rounded-lg border border-border bg-panel2 px-3 py-2 text-xs outline-none focus:border-accent/50"
                       @change="form.agent = ($event.target as HTMLSelectElement).value || null"
@@ -636,10 +665,11 @@ async function doLogout() {
                         </button>
                         <button
                           type="button"
-                          class="inline-flex items-center gap-1 rounded-lg border border-border bg-panel2 px-2 py-1 text-[11px] text-muted hover:text-text"
-                          @click="refreshStatus()"
+                          class="inline-flex items-center gap-1 rounded-lg border border-border bg-panel2 px-2 py-1 text-[11px] text-muted hover:text-text disabled:opacity-50"
+                          :disabled="statusRefreshing"
+                          @click="refreshAgyStatus()"
                         >
-                          <RefreshCw class="h-3 w-3" />
+                          <RefreshCw class="h-3 w-3" :class="statusRefreshing ? 'spin' : ''" />
                           {{ t('loginCheck') }}
                         </button>
                       </div>
@@ -647,15 +677,18 @@ async function doLogout() {
                     <div class="grid grid-cols-2 gap-3 text-[11px]">
                       <div>
                         <div class="text-muted">{{ t('agyVersion') }}</div>
-                        <div class="mono mt-0.5" dir="ltr">{{ status?.version || '—' }}</div>
+                        <div v-if="!status" class="skeleton mt-1 h-3 w-20"></div>
+                        <div v-else class="mono mt-0.5" dir="ltr">{{ status.version || '—' }}</div>
                       </div>
                       <div>
                         <div class="text-muted">{{ t('agyDistro') }}</div>
-                        <div class="mono mt-0.5" dir="ltr">{{ status?.distro || '—' }}</div>
+                        <div v-if="!status" class="skeleton mt-1 h-3 w-24"></div>
+                        <div v-else class="mono mt-0.5" dir="ltr">{{ status.distro || '—' }}</div>
                       </div>
                       <div class="col-span-2">
                         <div class="text-muted">{{ t('agyPath') }}</div>
-                        <div class="mono mt-0.5 truncate" dir="ltr">{{ status?.agyPath || status?.error || '—' }}</div>
+                        <div v-if="!status" class="skeleton mt-1 h-3 w-56 max-w-full"></div>
+                        <div v-else class="mono mt-0.5 truncate" dir="ltr">{{ status.agyPath || status.error || '—' }}</div>
                       </div>
                     </div>
                     <pre
@@ -664,7 +697,9 @@ async function doLogout() {
                       dir="ltr"
                     >{{ updateOutput }}</pre>
                     <div class="mt-3 flex flex-wrap items-center gap-2">
+                      <div v-if="!status" class="skeleton h-6 w-24 rounded-lg"></div>
                       <span
+                        v-else
                         class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px]"
                         :class="
                           status?.loggedIn
@@ -711,10 +746,19 @@ async function doLogout() {
                         {{ t('refresh') }}
                       </button>
                     </div>
-                    <pre
-                      class="mono max-h-32 overflow-auto whitespace-pre-wrap rounded-xl border border-border bg-code-bg p-3 text-[11px] leading-6 text-text/85"
-                      dir="ltr"
-                    >{{ usageLoading ? t('loading') : usageText }}</pre>
+                    <div class="rounded-xl border border-border bg-code-bg p-3">
+                      <div v-if="usageLoading" class="flex flex-col gap-2">
+                        <div class="skeleton h-3 w-1/2"></div>
+                        <div class="skeleton h-3 w-2/3"></div>
+                        <div class="skeleton h-3 w-1/3"></div>
+                        <div class="skeleton h-3 w-1/2"></div>
+                      </div>
+                      <pre
+                        v-else
+                        class="mono max-h-32 overflow-auto whitespace-pre-wrap text-[11px] leading-6 text-text/85"
+                        dir="ltr"
+                      >{{ usageText }}</pre>
+                    </div>
                   </div>
 
                   <div class="mb-5 rounded-xl border border-border bg-panel2/40 p-3">
@@ -738,7 +782,41 @@ async function doLogout() {
                         {{ t('refresh') }}
                       </button>
                     </div>
-                    <div v-if="manageLoading" class="py-3 text-center text-[11px] text-muted">{{ t('loading') }}</div>
+                    <div v-if="manageLoading" class="flex flex-col gap-1.5 py-1">
+                      <template v-if="manageTab === 'mcp'">
+                        <div
+                          v-for="i in 3"
+                          :key="i"
+                          class="flex items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5"
+                        >
+                          <div class="skeleton h-3 w-20"></div>
+                          <div class="skeleton h-4 w-12 rounded"></div>
+                          <div class="skeleton h-3 min-w-0 flex-1"></div>
+                          <div class="skeleton h-4 w-12 rounded"></div>
+                          <div class="skeleton h-4 w-14 rounded"></div>
+                        </div>
+                      </template>
+                      <template v-else-if="manageTab === 'plugins'">
+                        <div
+                          v-for="i in 3"
+                          :key="i"
+                          class="flex items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5"
+                        >
+                          <div class="skeleton h-3 min-w-0 flex-1" :style="{ width: 35 + ((i * 13) % 35) + '%' }"></div>
+                          <div class="skeleton h-4 w-14 rounded"></div>
+                          <div class="skeleton h-4 w-16 rounded"></div>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div
+                          v-for="i in 4"
+                          :key="i"
+                          class="flex items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5"
+                        >
+                          <div class="skeleton h-3" :style="{ width: 30 + ((i * 17) % 45) + '%' }"></div>
+                        </div>
+                      </template>
+                    </div>
                     <template v-else-if="manageTab === 'mcp'">
                       <div v-if="mcpItems.length === 0" class="py-2 text-[11px] text-muted">No MCP servers configured.</div>
                       <div class="mb-3 flex flex-col gap-1.5">
@@ -824,7 +902,19 @@ async function doLogout() {
                       </button>
                     </div>
                     <div
-                      v-if="cmdOut || cmdErr || cmdCode !== null"
+                      v-if="cmdRunning"
+                      class="flex flex-col gap-2 rounded-xl border border-border bg-code-bg p-3"
+                    >
+                      <div class="flex items-center gap-2">
+                        <div class="skeleton h-2.5 w-24"></div>
+                        <div class="skeleton ms-auto h-2.5 w-10"></div>
+                      </div>
+                      <div class="skeleton h-3 w-3/4"></div>
+                      <div class="skeleton h-3 w-1/2"></div>
+                      <div class="skeleton h-3 w-2/3"></div>
+                    </div>
+                    <div
+                      v-else-if="cmdOut || cmdErr || cmdCode !== null"
                       class="overflow-hidden rounded-xl border border-border bg-code-bg"
                     >
                       <div class="flex items-center justify-between border-b border-border/70 px-3 py-1.5 text-[10.5px] text-muted">
@@ -853,7 +943,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.3.4</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.3.5</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>
@@ -861,13 +951,15 @@ async function doLogout() {
                     <div class="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel2 px-2.5 py-1.5 text-[11px] text-muted hover:text-text"
-                        @click="checkAppUpdate(true)"
+                        :disabled="updateCheckBusy"
+                        class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel2 px-2.5 py-1.5 text-[11px] text-muted hover:text-text disabled:opacity-50"
+                        @click="runCheckUpdate()"
                       >
-                        <RefreshCw class="h-3.5 w-3.5" />
+                        <RefreshCw class="h-3.5 w-3.5" :class="updateCheckBusy ? 'spin' : ''" />
                         {{ t('checkAppUpdate') }}
                       </button>
-                      <span v-if="appUpdate?.latest" class="text-[11px] text-muted" dir="ltr">
+                      <div v-if="updateCheckBusy" class="skeleton h-3 w-28"></div>
+                      <span v-else-if="appUpdate?.latest" class="text-[11px] text-muted" dir="ltr">
                         latest: {{ appUpdate.latest }}
                       </span>
                       <button

@@ -70,6 +70,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/fs/read", get(fs_read))
         .route("/api/fs/raw", get(fs_raw))
         .route("/api/files", get(project_files))
+        .route("/api/git/status", get(git_status))
+        .route("/api/git/diff", post(git_diff))
         .route("/api/skills", get(project_skills))
         .route("/api/open", post(open_path))
         .route("/api/open-url", post(open_url))
@@ -435,6 +437,26 @@ async fn project_skills(
     let cwd = q.get("cwd").map(String::as_str).unwrap_or("");
     let skills = state.list_skills(cwd).await?;
     Ok(Json(json!({"skills": skills})))
+}
+
+async fn git_status(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let cwd = q.get("cwd").map(String::as_str).unwrap_or("");
+    let out = state.git_status(cwd).await?;
+    Ok(Json(out))
+}
+
+async fn git_diff(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let path = body.get("path").and_then(Value::as_str).ok_or("path is required")?;
+    let staged = body.get("staged").and_then(Value::as_bool).unwrap_or(false);
+    let out = state.git_diff(cwd, path, staged).await?;
+    Ok(Json(out))
 }
 
 async fn open_path(

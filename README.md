@@ -45,6 +45,7 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **agy management UI** in **Settings → agy**: login status, login/logout, usage/quota, **Update agy** (`agy update` in WSL), plus dedicated tabs for **MCP servers** (list, enable/disable, remove, add stdio/http), **Plugins** (list, enable/disable, uninstall) and **Agents**, and a raw console for anything else. App updates are checked from GitHub Releases with in-app download/install (the app restarts into the new version).
 - **Built-in account manager** (button in the sidebar footer, no extra tool needed): saved accounts with Gemini/Claude quota bars, switch account (rewrites agy token files securely and restarts workspaces), save current account, delete, refresh quota (runs `agy -p /usage` in an isolated temporary HOME per account), logout, and sign in with a new account. Refreshed OAuth tokens are written back to the saved account file on quota refresh and whenever you switch away from the active account. All stored under `~/.gemini/accounts` in WSL, compatible with existing `agy-switch` data.
 - **Connection resilience**: if `agy acp` exits or crashes, the dead workspace is evicted, the UI shows a disconnect banner with a Reconnect button, and the backend retries automatically with request timeouts.
+- **Project changes drawer**: header button with changed-file count opens a right-side panel with branch info, staged/unstaged/untracked groups and expandable syntax-colored unified diffs (refreshes after each agent turn).
 - **Antigravity logo**, Windows window icon and **system tray icon** (Show/Quit menu, left-click restores the window).
 - All network listeners bind to `127.0.0.1` only; tokens stay managed by `agy` inside WSL.
 
@@ -151,6 +152,7 @@ src-tauri/           Rust backend
   src/update.rs      GitHub Releases update check + self-update on Windows
   src/wsl.rs         wsl.exe process bridge, notifications, `\\wsl.localhost` mapping
   src/config.rs      persisted config + default Persian rules
+  src/git.rs         Git status/diff endpoints for the project changes drawer
   vendor/tinyasr/    vendored tinyasr engine (GPL-3.0-or-later, pinned commit)
   assets/models/     embedded en-fa.tzf.gz, silero_vad.onnx.gz, tinylid.bin.gz
 ```

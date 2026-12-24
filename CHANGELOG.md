@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.5 — 2026-12-24
+
+- **Project changes drawer**: a new button in the chat header opens a right-side drawer showing the current Git branch, ahead/behind counts, staged files, unstaged changes and untracked files. Clicking a file expands its colored unified diff (with loading skeleton, truncation notice and error state); the header button shows a badge with the changed-file count and refreshes after each agent turn or on demand.
+- **Loading skeletons everywhere**: replaced text/spinner loading states with skeleton placeholders in Settings → agy (MCP/plugins/agents lists, usage, status fields, console output, update check), microphone device list, agent list, accounts modal, project folder browser, and the context usage meter while a session/usage is loading.
+- Added `src-tauri/src/git.rs` (`/api/git/status` and `/api/git/diff`) with unit tests for porcelain status parsing, and documented the new endpoints in the architecture docs.
+
 ## v0.3.4 — 2026-12-24
 
 - Added transitions specifically for live agent work: agent text, thought, plan, error and tool call/group blocks animate in as they arrive; the working activity row slides/fades in and out; the active tool label cross-fades when switching tools; running tool cards and tool groups get an animated progress shimmer, smooth status/icon color transitions and a subtle active outline.

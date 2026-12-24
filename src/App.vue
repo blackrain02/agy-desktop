@@ -10,6 +10,7 @@ import {
   CircleCheck,
   Copy,
   Download,
+  FileDiff,
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 import ChatView from './components/ChatView.vue'
@@ -19,6 +20,7 @@ import SettingsModal from './components/SettingsModal.vue'
 import ProjectModal from './components/ProjectModal.vue'
 import PermissionsModal from './components/PermissionsModal.vue'
 import AccountsModal from './components/AccountsModal.vue'
+import ChangesDrawer from './components/ChangesDrawer.vue'
 import {
   activeProject,
   agyError,
@@ -35,12 +37,15 @@ import {
   installAppUpdate,
   loadingSession,
   openLogin,
+  changesOpen,
+  gitStatus,
   reconnectAgy,
   refreshStatus,
   running,
   snapshot,
   status,
   toasts,
+  toggleChanges,
   unreadSessions,
 } from './lib/store'
 import { t } from './lib/i18n'
@@ -52,6 +57,11 @@ const pageTitle = computed(() => {
 })
 
 const unreadCount = computed(() => Object.keys(unreadSessions.value).length)
+const changesCount = computed(() => {
+  const g = gitStatus.value
+  if (!g?.isRepo) return 0
+  return Number(g.total ?? (g.staged?.length || 0) + (g.unstaged?.length || 0) + (g.untracked?.length || 0))
+})
 watch(unreadCount, (n) => {
   document.title = n > 0 ? `(${n}) agy desktop` : 'agy desktop'
 }, { immediate: true })
@@ -217,7 +227,26 @@ onBeforeUnmount(() => disposeApp())
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5">
-          <ContextMeter v-if="snapshot?.sessionId && !loadingSession" compact />
+          <button
+            v-if="activeProject"
+            type="button"
+            class="relative rounded-lg p-2 transition-colors"
+            :class="
+              changesOpen
+                ? 'bg-panel2 text-text'
+                : 'text-muted hover:bg-panel2 hover:text-text'
+            "
+            :title="t('changesTitle')"
+            data-changes-button
+            @click="toggleChanges()"
+          >
+            <FileDiff class="h-3.5 w-3.5" />
+            <span
+              v-if="changesCount > 0"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold leading-none text-[#0b1020]"
+            >{{ changesCount > 99 ? '99+' : changesCount }}</span>
+          </button>
+          <ContextMeter v-if="snapshot?.sessionId || loadingSession" compact />
           <template v-if="snapshot?.sessionId && !loadingSession">
             <button
               type="button"
@@ -264,6 +293,7 @@ onBeforeUnmount(() => disposeApp())
     <SettingsModal />
     <ProjectModal />
     <AccountsModal />
+    <ChangesDrawer />
 
     <!-- toasts -->
     <Teleport to="body">
