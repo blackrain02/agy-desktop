@@ -468,3 +468,51 @@ fn content_text(update: &Value) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reducer_groups_chunks_and_tools() {
+        let mut snap = SessionSnapshot::new("s1".into(), "/tmp".into(), None);
+        snap.push_user_message("hi".into(), vec![]);
+        snap.begin_assistant_turn();
+        snap.apply_update(&json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"think "}}));
+        snap.apply_update(&json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"more"}}));
+        snap.apply_update(&json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello "}}));
+        snap.apply_update(&json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"world"}}));
+        snap.apply_update(&json!({"sessionUpdate":"tool_call","toolCallId":"c1","name":"run_command","status":"in_progress","rawInput":{"CommandLine":"sleep 1"}}));
+        snap.apply_update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}));
+        let assistant = &snap.messages[1];
+        let parts = assistant["parts"].as_array().unwrap();
+        assert_eq!(parts[0]["type"], "thought");
+        assert_eq!(parts[0]["text"], "think more");
+        assert_eq!(parts[1]["type"], "text");
+        assert_eq!(parts[1]["text"], "hello world");
+        assert_eq!(parts[2]["type"], "tool");
+        assert_eq!(parts[2]["status"], "completed");
+        assert_eq!(parts[2]["rawInput"]["CommandLine"], "sleep 1");
+        assert_eq!(parts[2]["content"][0]["content"]["text"], "done");
+    }
+
+    #[test]
+    fn config_options_derivation_sets_model() {
+        let mut snap = SessionSnapshot::new("s1".into(), "/tmp".into(), None);
+        snap.models = vec![
+            json!({"modelId":"gemini-helium-low","name":"Helium Low"}),
+            json!({"modelId":"gemini-4-hydrogen-high","name":"Hydrogen High"}),
+        ];
+        snap.apply_update(&json!({
+            "sessionUpdate":"config_option_update",
+            "configOptions":[
+                {"id":"model","category":"model","currentValue":"gemini-4-hydrogen"},
+                {"id":"thought_level","category":"thought_level","currentValue":"high"},
+                {"id":"mode","category":"mode","currentValue":"auto"}
+            ]
+        }));
+        assert_eq!(snap.model.as_deref(), Some("gemini-4-hydrogen-high"));
+        assert_eq!(snap.thought_level.as_deref(), Some("high"));
+        assert_eq!(snap.mode.as_deref(), Some("auto"));
+    }
+}

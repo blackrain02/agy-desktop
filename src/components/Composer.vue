@@ -18,14 +18,17 @@ import { uid } from '../lib/reducer'
 import {
   activeProject,
   cachedCommands,
+  config,
   creating,
   focusTick,
   loadingSession,
+  queuedCounts,
   running,
   sendPrompt,
   snapshot,
   stopPrompt,
   toast,
+  voiceLive,
 } from '../lib/store'
 import { t } from '../lib/i18n'
 import ModelPicker from './ModelPicker.vue'
@@ -373,7 +376,7 @@ function removeAttachment(id: string) {
 }
 
 async function submit() {
-  if (running.value || creating.value || sending.value) return
+  if (creating.value || sending.value) return
   const content = text.value.trim()
   const blocks: any[] = []
   if (content) blocks.push({ type: 'text', text: content })
@@ -415,7 +418,6 @@ onBeforeUnmount(() => {
 
 const canSend = computed(
   () =>
-    !running.value &&
     !creating.value &&
     !sending.value &&
     !loadingSession.value &&
@@ -435,6 +437,18 @@ const recordingTimeLabel = computed(() => {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 })
 
+const activeQueued = computed(() => {
+  const id = snapshot.value?.sessionId
+  return id ? queuedCounts.value[id] || 0 : 0
+})
+
+const liveLevel = computed(() => Math.max(0, Math.min(1, voiceLive.value.level || 0)))
+const levelBars = computed(() =>
+  [0.45, 0.8, 1, 0.65, 0.4].map((f) =>
+    Math.max(2, Math.round(13 * f * (0.25 + 0.75 * liveLevel.value))),
+  ),
+)
+
 function stopRecordTimer() {
   if (recordTimer) {
     clearInterval(recordTimer)
@@ -442,27 +456,32 @@ function stopRecordTimer() {
   }
 }
 
+async function startRecording() {
+  if (transcribing.value || recording.value) return
+  const el = textarea.value
+  const start = el?.selectionStart ?? text.value.length
+  const end = el?.selectionEnd ?? text.value.length
+  savedSelection.value = { start, end }
+  try {
+    await api.post('/api/voice/start', {})
+    recording.value = true
+    recordSeconds.value = 0
+    voiceLive.value = { level: 0, text: '', language: null, recording: true }
+    stopRecordTimer()
+    const maxSeconds = Math.max(10, Number(config.value?.voiceMaxSeconds || 120))
+    recordTimer = setInterval(() => {
+      recordSeconds.value++
+      if (recordSeconds.value >= maxSeconds) void stopMic()
+    }, 1000)
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
+}
+
 async function toggleMic() {
   if (transcribing.value) return
-  if (!recording.value) {
-    const el = textarea.value
-    const start = el?.selectionStart ?? text.value.length
-    const end = el?.selectionEnd ?? text.value.length
-    savedSelection.value = { start, end }
-    try {
-      await api.post('/api/voice/start', {})
-      recording.value = true
-      recordSeconds.value = 0
-      stopRecordTimer()
-      recordTimer = setInterval(() => {
-        recordSeconds.value++
-      }, 1000)
-    } catch (e: any) {
-      toast(e?.message || String(e), 'error')
-    }
-  } else {
-    await stopMic()
-  }
+  if (!recording.value) await startRecording()
+  else await stopMic()
 }
 
 function insertTranscript(txt: string) {
@@ -485,21 +504,23 @@ function insertTranscript(txt: string) {
 }
 
 async function stopMic() {
+  if (!recording.value) return
   stopRecordTimer()
   recording.value = false
   transcribing.value = true
   try {
     const res = await api.post('/api/voice/stop', {})
     const txt = String(res?.text || '').trim()
-    if (txt) {
-      insertTranscript(txt)
-    } else {
-      toast(t('voiceNoSpeech'), 'info')
+    if (txt) insertTranscript(txt)
+    else toast(t('voiceNoSpeech'), 'info')
+    if (config.value?.voiceLanguage === 'auto' && res?.lang) {
+      toast(t('voiceDetectedLanguage', { lang: res.lang === 'en' ? 'English' : 'فارسی' }), 'info')
     }
   } catch (e: any) {
     toast(e?.message || String(e), 'error')
   } finally {
     transcribing.value = false
+    voiceLive.value = { level: 0, text: '', language: null, recording: false }
   }
 }
 
@@ -507,12 +528,30 @@ async function cancelMic() {
   if (!recording.value) return
   stopRecordTimer()
   recording.value = false
+  voiceLive.value = { level: 0, text: '', language: null, recording: false }
   try {
     await api.post('/api/voice/cancel', {})
   } catch {
     /* ignore */
   }
 }
+
+function onMicMouseDown() {
+  if (config.value?.voicePushToTalk && !recording.value) void startRecording()
+}
+function onMicMouseUp() {
+  if (config.value?.voicePushToTalk && recording.value) void stopMic()
+}
+function onMicClick() {
+  if (!config.value?.voicePushToTalk) void toggleMic()
+}
+function onWindowMouseUp() {
+  if (config.value?.voicePushToTalk && recording.value) void stopMic()
+}
+
+onMounted(() => window.addEventListener('mouseup', onWindowMouseUp))
+onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
+
 </script>
 
 <template>
@@ -619,6 +658,13 @@ async function cancelMic() {
           </div>
         </div>
 
+        <div
+          v-if="recording && voiceLive.text"
+          class="mx-3 mt-2 rounded-lg border border-border/60 bg-code-bg/70 px-3 py-2 text-[11.5px] leading-6 text-muted"
+          dir="auto"
+        >
+          {{ voiceLive.text }}
+        </div>
         <textarea
           ref="textarea"
           v-model="text"
@@ -663,6 +709,14 @@ async function cancelMic() {
                 class="flex items-center gap-1.5 rounded-xl border border-danger/35 bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger"
               >
                 <span class="h-2 w-2 animate-pulse rounded-full bg-danger"></span>
+                <span class="flex h-3.5 items-end gap-0.5" aria-hidden="true">
+                  <span
+                    v-for="(h, i) in levelBars"
+                    :key="i"
+                    class="w-0.5 rounded-full bg-danger transition-all duration-100"
+                    :style="{ height: h + 'px' }"
+                  ></span>
+                </span>
                 <span class="mono" dir="ltr">{{ recordingTimeLabel }}</span>
                 <button
                   type="button"
@@ -674,6 +728,12 @@ async function cancelMic() {
                 </button>
               </div>
             </template>
+            <span
+              v-if="activeQueued > 0"
+              class="inline-flex items-center gap-1 rounded-xl border border-accent/35 bg-accent-soft px-2 py-1.5 text-[10.5px] font-medium text-accent"
+            >
+              {{ t('queuedMessages', { count: activeQueued }) }}
+            </span>
             <button
               type="button"
               class="flex h-9 w-9 items-center justify-center rounded-xl border transition-colors disabled:cursor-not-allowed disabled:opacity-50"
@@ -684,8 +744,9 @@ async function cancelMic() {
               "
               :disabled="transcribing"
               :title="transcribing ? t('voiceTranscribing') : recording ? t('voiceStop') : t('voiceStart')"
-              @mousedown.prevent
-              @click="toggleMic()"
+              @mousedown.prevent="onMicMouseDown()"
+              @mouseup.prevent="onMicMouseUp()"
+              @click="onMicClick()"
             >
               <LoaderCircle v-if="transcribing" class="spin h-4 w-4" />
               <Square v-else-if="recording" class="h-3.5 w-3.5 fill-current" />
@@ -694,14 +755,13 @@ async function cancelMic() {
             <button
               v-if="running"
               type="button"
-              class="flex h-9 items-center gap-1.5 rounded-xl border border-danger/30 bg-danger-soft px-3.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/20"
+              class="flex h-9 items-center gap-1.5 rounded-xl border border-danger/30 bg-danger-soft px-3 text-xs font-semibold text-danger transition-colors hover:bg-danger/20"
               @click="stopPrompt()"
             >
               <Square class="h-3.5 w-3.5 fill-current" />
               {{ t('stop') }}
             </button>
             <button
-              v-else
               type="button"
               :disabled="!canSend"
               class="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-[#0b1020] shadow-sm transition-all hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-35"

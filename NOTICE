@@ -15,6 +15,7 @@ Third-party components and embedded models
    Vendored source: src-tauri/vendor/tinyasr/ (pinned commit
    39021c5372df3d311c9968583c60331e03ab097b, with its LICENSE file).
    Embedded speech recognition model: src-tauri/assets/models/en-fa.tzf.gz
+   Embedded spoken language identification model: src-tauri/assets/models/tinylid.bin.gz (tinylid, part of tinyasr)
    (Zipformer2 en-fa, int4). tinyasr models are trained primarily on YODAS v3
    (https://huggingface.co/datasets/espnet/yodas3, ESPnet, CC BY 3.0).
 

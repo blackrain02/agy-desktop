@@ -37,6 +37,7 @@ import {
   startNewDraft,
   status,
   togglePinSession,
+  unreadSessions,
 } from '../lib/store'
 import { formatTime, t } from '../lib/i18n'
 import logoUrl from '../assets/antigravity-logo.svg'
@@ -243,7 +244,12 @@ async function removeSession(s: { sessionId: string; title?: string }) {
                     v-if="isSessionRunning(s.sessionId)"
                     class="spin h-3 w-3 shrink-0 text-accent"
                   />
-                  <span class="truncate text-xs font-medium">{{ titleOf(s) }}</span>
+                  <span
+                    v-else-if="unreadSessions[s.sessionId]"
+                    class="h-2 w-2 shrink-0 rounded-full bg-accent"
+                    :title="t('sessionFinishedTitle')"
+                  ></span>
+                  <span class="truncate text-xs font-medium" :class="unreadSessions[s.sessionId] && !isSessionRunning(s.sessionId) ? 'font-semibold text-text' : ''">{{ titleOf(s) }}</span>
                 </div>
                 <div class="mt-0.5 truncate text-[10.5px] text-muted">
                   {{ formatTime(s.updatedAt) }}

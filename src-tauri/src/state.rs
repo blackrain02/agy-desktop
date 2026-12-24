@@ -5,7 +5,9 @@ use crate::voice;
 use crate::wsl;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, Mutex};
@@ -23,6 +25,7 @@ pub struct SessionHandle {
     pub client: Arc<AcpClient>,
     pub snapshot: Mutex<SessionSnapshot>,
     pub prompting: Mutex<bool>,
+    pub queued: Mutex<VecDeque<Vec<Value>>>,
 }
 
 pub struct PendingPermission {
@@ -45,8 +48,10 @@ pub struct AppState {
     pub pending_permissions: Mutex<HashMap<String, PendingPermission>>,
     pub events: broadcast::Sender<Value>,
     pub status_cache: Mutex<Option<(Instant, Value)>>,
-    pub voice_models: Mutex<Option<Arc<tinyasr::Models>>>,
+    pub voice_engine: Mutex<Option<Arc<voice::VoiceEngine>>>,
     pub voice_recorder: Mutex<Option<voice::Recorder>>,
+    pub voice_live_stop: Mutex<Option<Arc<AtomicBool>>>,
+    pub api_token: String,
 }
 
 impl AppState {
@@ -79,8 +84,13 @@ impl AppState {
             pending_permissions: Mutex::new(HashMap::new()),
             events: tx,
             status_cache: Mutex::new(None),
-            voice_models: Mutex::new(None),
+            voice_engine: Mutex::new(None),
             voice_recorder: Mutex::new(None),
+            voice_live_stop: Mutex::new(None),
+            api_token: std::env::var("AGY_DESKTOP_TOKEN")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| Uuid::new_v4().to_string()),
         })
     }
 
@@ -139,6 +149,9 @@ impl AppState {
         let client = AcpClient::new(child, tx)?;
         let state = self.clone();
         let client_for_task = client.clone();
+        let client_for_err = client.clone();
+        let cwd_task = cwd.to_string();
+        self.emit(json!({"type": "agy/status", "cwd": cwd, "status": "connecting"}));
         tokio::spawn(async move {
             while let Some(inc) = rx.recv().await {
                 if let Incoming::Notification { method, params } = &inc {
@@ -161,6 +174,20 @@ impl AppState {
                     }
                 }
             }
+            {
+                let mut maps = state.workspaces.lock().await;
+                if let Some(ws) = maps.get(&cwd_task) {
+                    if Arc::ptr_eq(&ws.client, &client_for_task) {
+                        maps.remove(&cwd_task);
+                    }
+                }
+            }
+            state.emit(json!({
+                "type": "agy/status",
+                "cwd": cwd_task,
+                "status": "offline",
+                "error": "agy connection closed"
+            }));
         });
 
         let init = client
@@ -176,7 +203,11 @@ impl AppState {
                 }),
             )
             .await
-            .map_err(|e| format!("initialize failed: {e}"))?;
+            .map_err(|e| {
+                let client = client_for_err.clone();
+                tokio::spawn(async move { client.kill().await });
+                format!("initialize failed: {e}")
+            })?;
 
         let ws = Arc::new(Workspace {
             cwd: cwd.to_string(),
@@ -185,6 +216,7 @@ impl AppState {
             skip_perms: skip,
         });
         self.workspaces.lock().await.insert(cwd.to_string(), ws.clone());
+        self.emit(json!({"type": "agy/status", "cwd": cwd, "status": "ready"}));
         if std::env::var("AGY_DESKTOP_DEBUG").is_ok() {
             eprintln!(
                 "[agy] workspace ready cwd={cwd} agent={:?} init={}",
@@ -226,6 +258,7 @@ impl AppState {
             client: ws.client.clone(),
             snapshot: Mutex::new(snap),
             prompting: Mutex::new(false),
+            queued: Mutex::new(VecDeque::new()),
         });
         self.sessions.lock().await.insert(sid.clone(), handle.clone());
         {
@@ -317,6 +350,7 @@ impl AppState {
                 ws.agent.clone(),
             )),
             prompting: Mutex::new(false),
+            queued: Mutex::new(VecDeque::new()),
         });
         self.sessions
             .lock()
@@ -347,7 +381,7 @@ impl AppState {
         Ok(snap)
     }
 
-    pub async fn prompt(self: &Arc<Self>, session_id: &str, blocks: Vec<Value>) -> Result<(), String> {
+    pub async fn prompt(self: &Arc<Self>, session_id: &str, blocks: Vec<Value>) -> Result<Value, String> {
         let handle = self
             .sessions
             .lock()
@@ -355,98 +389,129 @@ impl AppState {
             .get(session_id)
             .cloned()
             .ok_or_else(|| "session not found".to_string())?;
-        {
-            let mut prompting = handle.prompting.lock().await;
-            if *prompting {
-                return Err("a prompt is already running for this session".into());
-            }
-            *prompting = true;
+        let mut prompting = handle.prompting.lock().await;
+        if *prompting {
+            let count = {
+                let mut q = handle.queued.lock().await;
+                q.push_back(blocks);
+                q.len()
+            };
+            drop(prompting);
+            self.emit(json!({"type": "session/queued", "sessionId": session_id, "count": count}));
+            return Ok(json!({"ok": true, "queued": true, "count": count}));
         }
-        let text = blocks
-            .iter()
-            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let user_message = {
-            let mut snap = handle.snapshot.lock().await;
-            snap.running = true;
-            snap.stop_reason = None;
-            snap.error = None;
-            snap.push_user_message(text, blocks.clone());
-            let msg = snap.messages.last().cloned().unwrap_or(Value::Null);
-            snap.begin_assistant_turn();
-            msg
-        };
-        self.emit(json!({"type": "session/user_message", "sessionId": session_id, "message": user_message}));
-        self.emit(json!({"type": "session/running", "sessionId": session_id, "running": true}));
+        *prompting = true;
+        drop(prompting);
+        self.spawn_prompt_sequence(handle, session_id.to_string(), blocks);
+        Ok(json!({"ok": true, "queued": false}))
+    }
 
+    fn spawn_prompt_sequence(
+        self: &Arc<Self>,
+        handle: Arc<SessionHandle>,
+        sid: String,
+        blocks: Vec<Value>,
+    ) {
         let state = self.clone();
-        let sid = session_id.to_string();
         tokio::spawn(async move {
-            let result = handle
-                .client
-                .request_timeout(
-                    "session/prompt",
-                    json!({"sessionId": sid, "prompt": blocks}),
-                    None,
-                )
-                .await;
-            {
-                let mut prompting = handle.prompting.lock().await;
-                *prompting = false;
-            }
-            match result {
-                Ok(res) => {
-                    let stop_reason = res
-                        .get("stopReason")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                    let usage = res.get("usage").cloned();
-                    {
-                        let mut snap = handle.snapshot.lock().await;
-                        snap.running = false;
-                        snap.stop_reason = stop_reason.clone();
-                        if let Some(u) = &usage {
-                            if let Some(map) = u.as_object() {
-                                let used = snap
-                                    .usage
-                                    .as_ref()
-                                    .and_then(|x| x.get("used"))
-                                    .cloned()
-                                    .unwrap_or(Value::Null);
-                                let size = snap
-                                    .usage
-                                    .as_ref()
-                                    .and_then(|x| x.get("size"))
-                                    .cloned()
-                                    .unwrap_or(Value::Null);
-                                snap.usage = Some(json!({"used": used, "size": size, "turnUsage": map}));
+            let mut current = blocks;
+            loop {
+                let text = current
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|b| b.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let user_message = {
+                    let mut snap = handle.snapshot.lock().await;
+                    snap.running = true;
+                    snap.stop_reason = None;
+                    snap.error = None;
+                    snap.push_user_message(text, current.clone());
+                    let msg = snap.messages.last().cloned().unwrap_or(Value::Null);
+                    snap.begin_assistant_turn();
+                    msg
+                };
+                state.emit(json!({"type": "session/user_message", "sessionId": sid, "message": user_message}));
+                state.emit(json!({"type": "session/running", "sessionId": sid, "running": true}));
+
+                let result = handle
+                    .client
+                    .request_timeout(
+                        "session/prompt",
+                        json!({"sessionId": sid, "prompt": current}),
+                        None,
+                    )
+                    .await;
+
+                let (next_blocks, queued_left) = {
+                    let mut prompting = handle.prompting.lock().await;
+                    let mut q = handle.queued.lock().await;
+                    let next = q.pop_front();
+                    let left = q.len();
+                    if next.is_none() {
+                        *prompting = false;
+                    }
+                    (next, left)
+                };
+
+                match result {
+                    Ok(res) => {
+                        let stop_reason = res
+                            .get("stopReason")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        let usage = res.get("usage").cloned();
+                        {
+                            let mut snap = handle.snapshot.lock().await;
+                            snap.running = false;
+                            snap.stop_reason = stop_reason.clone();
+                            if let Some(u) = &usage {
+                                if let Some(map) = u.as_object() {
+                                    let used = snap
+                                        .usage
+                                        .as_ref()
+                                        .and_then(|x| x.get("used"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
+                                    let size = snap
+                                        .usage
+                                        .as_ref()
+                                        .and_then(|x| x.get("size"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
+                                    snap.usage = Some(json!({"used": used, "size": size, "turnUsage": map}));
+                                }
                             }
                         }
+                        state.emit(json!({
+                            "type": "session/prompt_done",
+                            "sessionId": sid,
+                            "stopReason": stop_reason,
+                            "usage": usage,
+                        }));
                     }
-                    state.emit(json!({
-                        "type": "session/prompt_done",
-                        "sessionId": sid,
-                        "stopReason": stop_reason,
-                        "usage": usage,
-                    }));
+                    Err(e) => {
+                        {
+                            let mut snap = handle.snapshot.lock().await;
+                            snap.running = false;
+                            snap.add_error(&e);
+                        }
+                        state.emit(json!({
+                            "type": "session/prompt_done",
+                            "sessionId": sid,
+                            "error": e,
+                        }));
+                    }
                 }
-                Err(e) => {
-                    {
-                        let mut snap = handle.snapshot.lock().await;
-                        snap.running = false;
-                        snap.add_error(&e);
-                    }
-                    state.emit(json!({
-                        "type": "session/prompt_done",
-                        "sessionId": sid,
-                        "error": e,
-                    }));
+                state.emit(json!({"type": "session/queued", "sessionId": sid, "count": queued_left}));
+                if let Some(next) = next_blocks {
+                    current = next;
+                } else {
+                    break;
                 }
             }
         });
-        Ok(())
     }
 
     pub async fn cancel(&self, session_id: &str) -> Result<(), String> {
@@ -536,6 +601,7 @@ impl AppState {
             client: handle.client.clone(),
             snapshot: Mutex::new(snap.clone()),
             prompting: Mutex::new(false),
+            queued: Mutex::new(VecDeque::new()),
         });
         self.sessions.lock().await.insert(new_id, new_handle);
         self.emit(json!({"type": "sessions/changed", "cwd": handle.cwd}));
@@ -666,429 +732,6 @@ impl AppState {
         *self.agy_switch_path.lock().await = None;
         self.emit(json!({"type": "config/changed", "config": out}));
         Ok(out)
-    }
-
-    fn read_host_json(&self, relative: &str) -> Option<Value> {
-        let path = format!(
-            "{}/{}",
-            self.home.trim_end_matches('/'),
-            relative.trim_start_matches('/')
-        );
-        let host = wsl::to_host_path(&self.distro, &path);
-        std::fs::read_to_string(host)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-    }
-
-    fn accounts_dir_linux(&self) -> String {
-        format!("{}/.gemini/accounts", self.home.trim_end_matches('/'))
-    }
-
-    fn token_paths_linux(&self) -> Vec<String> {
-        let home = self.home.trim_end_matches('/');
-        vec![
-            format!("{home}/.gemini/antigravity-cli/antigravity-oauth-token"),
-            format!("{home}/.gemini/jetski-standalone-oauth-token"),
-        ]
-    }
-
-    fn read_linux_json(&self, linux_path: &str) -> Option<Value> {
-        let host = wsl::to_host_path(&self.distro, linux_path);
-        std::fs::read_to_string(host)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-    }
-
-    fn write_linux_text(&self, linux_path: &str, text: &str) -> Result<(), String> {
-        let host = wsl::to_host_path(&self.distro, linux_path);
-        if let Some(parent) = host.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        std::fs::write(host, text).map_err(|e| format!("cannot write {linux_path}: {e}"))
-    }
-
-    fn read_manifest(&self) -> Value {
-        self.read_host_json(".gemini/accounts/manifest.json")
-            .unwrap_or_else(|| json!({}))
-    }
-
-    fn write_manifest(&self, manifest: &Value) -> Result<(), String> {
-        let path = format!("{}/manifest.json", self.accounts_dir_linux());
-        let text = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
-        self.write_linux_text(&path, &text)
-    }
-
-    fn invalidate_quota_cache(&self) {
-        let path = format!("{}/.quota_cache.json", self.accounts_dir_linux());
-        let host = wsl::to_host_path(&self.distro, &path);
-        let _ = std::fs::remove_file(host);
-    }
-
-    fn read_active_token(&self) -> Option<Value> {
-        for path in self.token_paths_linux() {
-            if let Some(data) = self.read_linux_json(&path) {
-                if data.get("token").map(|t| t.is_object()).unwrap_or(false) {
-                    return Some(data);
-                }
-            }
-        }
-        None
-    }
-
-    fn sync_token_to_paths(&self, payload: &Value) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(payload).map_err(|e| e.to_string())?;
-        let mut ok = false;
-        let mut last_err: Option<String> = None;
-        for path in self.token_paths_linux() {
-            match wsl::write_secure_text(&self.distro, &path, &text) {
-                Ok(()) => ok = true,
-                Err(e) => last_err = Some(e),
-            }
-        }
-        if ok {
-            Ok(())
-        } else {
-            Err(last_err.unwrap_or_else(|| "failed to write token files".into()))
-        }
-    }
-
-    fn resolve_account_key(manifest: &Value, identifier: &str) -> Option<String> {
-        let accounts: Vec<String> = manifest
-            .as_object()
-            .map(|obj| {
-                obj.keys()
-                    .filter(|k| !k.starts_with("__"))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        if let Ok(idx) = identifier.parse::<usize>() {
-            if idx >= 1 && idx <= accounts.len() {
-                return Some(accounts[idx - 1].clone());
-            }
-        }
-        if manifest.get(identifier).is_some() && !identifier.starts_with("__") {
-            return Some(identifier.to_string());
-        }
-        let matches: Vec<String> = accounts
-            .into_iter()
-            .filter(|k| k.to_lowercase().contains(&identifier.to_lowercase()))
-            .collect();
-        if matches.len() == 1 {
-            return Some(matches[0].clone());
-        }
-        None
-    }
-
-    fn account_token_path(&self, manifest: &Value, key: &str) -> String {
-        manifest
-            .get(key)
-            .and_then(|v| v.get("path"))
-            .and_then(Value::as_str)
-            .filter(|p| !p.trim().is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("{}/{key}.json", self.accounts_dir_linux()))
-    }
-
-    fn activate_account(&self, manifest: &mut Value, key: &str) -> Result<(), String> {
-        let path = self.account_token_path(manifest, key);
-        let mut data = self
-            .read_linux_json(&path)
-            .ok_or_else(|| format!("Token file for '{key}' is missing at {path}"))?;
-        if data.get("token").map(|t| t.is_object()).unwrap_or(false) == false {
-            return Err(format!("Token file for '{key}' is invalid"));
-        }
-        if let Some(obj) = data.as_object_mut() {
-            if !obj.contains_key("auth_method") {
-                obj.insert("auth_method".into(), json!("consumer"));
-            }
-        }
-        let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-        let _ = wsl::write_secure_text(&self.distro, &path, &text);
-        self.sync_token_to_paths(&data)?;
-        if let Some(obj) = manifest.as_object_mut() {
-            obj.insert("__active__".into(), json!(key));
-        }
-        Ok(())
-    }
-
-    fn base64url_decode(input: &str) -> Option<Vec<u8>> {
-        let mut out = Vec::new();
-        let mut buf: u32 = 0;
-        let mut bits: u32 = 0;
-        for b in input.bytes() {
-            let val = match b {
-                b'A'..=b'Z' => b - b'A',
-                b'a'..=b'z' => b - b'a' + 26,
-                b'0'..=b'9' => b - b'0' + 52,
-                b'-' | b'+' => 62,
-                b'_' | b'/' => 63,
-                b'=' => break,
-                _ => continue,
-            };
-            buf = (buf << 6) | val as u32;
-            bits += 6;
-            if bits >= 8 {
-                bits -= 8;
-                out.push((buf >> bits) as u8);
-                buf &= if bits == 0 { 0 } else { (1u32 << bits) - 1 };
-            }
-        }
-        Some(out)
-    }
-
-    fn email_from_token(payload: &Value) -> Option<String> {
-        let id_token = payload.get("id_token").and_then(Value::as_str)?;
-        let payload_part = id_token.split('.').nth(1)?;
-        let bytes = Self::base64url_decode(payload_part)?;
-        let data: Value = serde_json::from_slice(&bytes).ok()?;
-        data.get("email").and_then(Value::as_str).map(str::to_string)
-    }
-
-    pub async fn accounts_overview(&self) -> Value {
-        let manifest = self.read_host_json(".gemini/accounts/manifest.json");
-        let cache = self.read_host_json(".gemini/accounts/.quota_cache.json");
-        let mut active: Option<String> = None;
-        let mut accounts: Vec<Value> = Vec::new();
-        if let Some(m) = &manifest {
-            active = m
-                .get("__active__")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            if let Some(obj) = m.as_object() {
-                for (key, val) in obj {
-                    if key.starts_with("__") {
-                        continue;
-                    }
-                    let email = val
-                        .get("email")
-                        .and_then(Value::as_str)
-                        .unwrap_or(key)
-                        .to_string();
-                    let saved_at = val.get("saved_at").cloned().unwrap_or(Value::Null);
-                    let quota = cache
-                        .as_ref()
-                        .and_then(|c| c.get("usages"))
-                        .and_then(|u| u.get(key))
-                        .cloned()
-                        .unwrap_or(Value::Null);
-                    accounts.push(json!({
-                        "name": key,
-                        "email": email,
-                        "savedAt": saved_at,
-                        "active": active.as_deref() == Some(key.as_str()),
-                        "quota": quota,
-                    }));
-                }
-            }
-        }
-        accounts.sort_by(|a, b| {
-            let aa = a.get("active").and_then(Value::as_bool).unwrap_or(false);
-            let ba = b.get("active").and_then(Value::as_bool).unwrap_or(false);
-            ba.cmp(&aa).then_with(|| {
-                let an = a.get("name").and_then(Value::as_str).unwrap_or("");
-                let bn = b.get("name").and_then(Value::as_str).unwrap_or("");
-                an.cmp(bn)
-            })
-        });
-        let cache_ts = cache
-            .as_ref()
-            .and_then(|c| c.get("timestamp"))
-            .and_then(Value::as_f64);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0);
-        json!({
-            "accounts": accounts,
-            "active": active,
-            "quotaCachedAt": cache_ts,
-            "quotaAgeSeconds": cache_ts.map(|t| (now - t).max(0.0)),
-            "switchPath": Value::Null,
-            "available": true,
-            "native": true,
-            "error": Value::Null,
-        })
-    }
-
-    async fn reset_workspaces(&self) {
-        let old: Vec<Arc<Workspace>> = {
-            let mut map = self.workspaces.lock().await;
-            map.drain().map(|(_, w)| w).collect()
-        };
-        self.sessions.lock().await.clear();
-        self.pending_permissions.lock().await.clear();
-        self.orphan_updates.lock().await.clear();
-        for ws in old {
-            let client = ws.client.clone();
-            tokio::spawn(async move { client.kill().await });
-        }
-    }
-
-    pub async fn accounts_switch(self: &Arc<Self>, name: &str) -> Result<Value, String> {
-        let mut manifest = self.read_manifest();
-        let key = Self::resolve_account_key(&manifest, name)
-            .ok_or_else(|| format!("Account '{name}' not found"))?;
-        self.activate_account(&mut manifest, &key)?;
-        self.write_manifest(&manifest)?;
-        self.reset_workspaces().await;
-        *self.status_cache.lock().await = None;
-        self.emit(json!({"type": "accounts/changed", "reason": "switch", "active": key, "reset": true}));
-        Ok(json!({"ok": true, "active": key, "output": format!("Switched to: {key}")}))
-    }
-
-    pub async fn accounts_save(self: &Arc<Self>, name: Option<String>) -> Result<Value, String> {
-        let mut data = self
-            .read_active_token()
-            .ok_or("No active token found. Please login once using agy before saving.")?;
-        if let Some(obj) = data.as_object_mut() {
-            if !obj.contains_key("auth_method") {
-                obj.insert("auth_method".into(), json!("consumer"));
-            }
-        }
-        let label = name
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .or_else(|| Self::email_from_token(&data))
-            .ok_or("Account label cannot be empty")?;
-        let safe: String = label
-            .chars()
-            .map(|c| if c == '/' || c == '\\' || c == ':' { '_' } else { c })
-            .collect();
-        let dest = format!("{}/{}.json", self.accounts_dir_linux(), safe);
-        let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-        wsl::write_secure_text(&self.distro, &dest, &text)?;
-        self.sync_token_to_paths(&data)?;
-        let mut manifest = self.read_manifest();
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        if let Some(obj) = manifest.as_object_mut() {
-            obj.insert(
-                label.clone(),
-                json!({
-                    "email": label,
-                    "path": dest,
-                    "saved_at": now_secs.to_string(),
-                }),
-            );
-            obj.insert("__active__".into(), json!(label));
-        }
-        self.write_manifest(&manifest)?;
-        self.invalidate_quota_cache();
-        self.emit(json!({"type": "accounts/changed", "reason": "save", "reset": false}));
-        Ok(json!({"ok": true, "active": label, "output": format!("Saved and activated: {label}")}))
-    }
-
-    pub async fn accounts_delete(self: &Arc<Self>, name: &str) -> Result<Value, String> {
-        let mut manifest = self.read_manifest();
-        let key = Self::resolve_account_key(&manifest, name)
-            .ok_or_else(|| format!("Account '{name}' not found"))?;
-        let acc_path = self.account_token_path(&manifest, &key);
-        if let Some(obj) = manifest.as_object_mut() {
-            obj.remove(&key);
-        }
-        let _ = std::fs::remove_file(wsl::to_host_path(&self.distro, &acc_path));
-        let was_active = manifest.get("__active__").and_then(Value::as_str) == Some(key.as_str());
-        if was_active {
-            let remaining: Vec<String> = manifest
-                .as_object()
-                .map(|obj| {
-                    obj.keys()
-                        .filter(|k| !k.starts_with("__"))
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(next) = remaining.first() {
-                if let Some(obj) = manifest.as_object_mut() {
-                    obj.insert("__active__".into(), json!(next));
-                }
-                if let Err(e) = self.activate_account(&mut manifest, next) {
-                    self.write_manifest(&manifest)?;
-                    self.invalidate_quota_cache();
-                    return Err(e);
-                }
-            } else {
-                if let Some(obj) = manifest.as_object_mut() {
-                    obj.remove("__active__");
-                }
-                for p in self.token_paths_linux() {
-                    let _ = std::fs::remove_file(wsl::to_host_path(&self.distro, &p));
-                }
-            }
-        }
-        self.write_manifest(&manifest)?;
-        self.invalidate_quota_cache();
-        self.reset_workspaces().await;
-        *self.status_cache.lock().await = None;
-        self.emit(json!({"type": "accounts/changed", "reason": "delete", "active": Value::Null, "reset": true}));
-        Ok(json!({"ok": true, "output": format!("Deleted account: {key}")}))
-    }
-
-    pub async fn accounts_refresh(self: &Arc<Self>) -> Result<Value, String> {
-        let manifest = self.read_manifest();
-        let keys: Vec<String> = manifest
-            .as_object()
-            .map(|obj| {
-                obj.keys()
-                    .filter(|k| !k.starts_with("__"))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        if keys.is_empty() {
-            return Ok(json!({"ok": true, "output": "No saved accounts"}));
-        }
-        let agy = self.resolve_agy().await?;
-        let distro = self.distro.clone();
-        let mut tasks = Vec::new();
-        for key in keys {
-            let token_path = self.account_token_path(&manifest, &key);
-            let host_ok = std::fs::metadata(wsl::to_host_path(&distro, &token_path)).is_ok();
-            let distro = distro.clone();
-            let agy = agy.clone();
-            tasks.push(async move {
-                if !host_ok {
-                    return (key, json!({"error": "Missing token file"}));
-                }
-                let res = tokio::task::spawn_blocking(move || {
-                    fetch_account_usage_blocking(&distro, &agy, &token_path)
-                })
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
-                let value = match res {
-                    Ok(v) => v,
-                    Err(e) => json!({"error": e}),
-                };
-                (key, value)
-            });
-        }
-        let results = futures_util::future::join_all(tasks).await;
-        let mut usages = serde_json::Map::new();
-        for (key, value) in results {
-            usages.insert(key, value);
-        }
-        let cache = json!({
-            "timestamp": SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0),
-            "usages": usages,
-        });
-        let cache_path = format!("{}/.quota_cache.json", self.accounts_dir_linux());
-        self.write_linux_text(&cache_path, &serde_json::to_string_pretty(&cache).map_err(|e| e.to_string())?)?;
-        self.emit(json!({"type": "accounts/changed", "reason": "refresh", "reset": false}));
-        Ok(json!({"ok": true, "output": "Quota updated"}))
-    }
-
-    pub async fn accounts_logout(self: &Arc<Self>) -> Result<Value, String> {
-        for p in self.token_paths_linux() {
-            let _ = std::fs::remove_file(wsl::to_host_path(&self.distro, &p));
-        }
-        self.invalidate_quota_cache();
-        self.reset_workspaces().await;
-        *self.status_cache.lock().await = None;
-        self.emit(json!({"type": "accounts/changed", "reason": "logout", "reset": true}));
-        Ok(json!({"ok": true, "output": "Logged out. Run agy login with your new account."}))
     }
 
     pub async fn cli(self: &Arc<Self>, cwd: Option<String>, args: Vec<String>) -> Result<Value, String> {
@@ -1327,22 +970,29 @@ impl AppState {
         Ok(out)
     }
 
-    pub async fn ensure_voice_models(&self) -> Result<Arc<tinyasr::Models>, String> {
+    pub async fn ensure_voice_engine(&self) -> Result<Arc<voice::VoiceEngine>, String> {
         {
-            let guard = self.voice_models.lock().await;
-            if let Some(models) = guard.as_ref() {
-                return Ok(models.clone());
+            let guard = self.voice_engine.lock().await;
+            if let Some(engine) = guard.as_ref() {
+                return Ok(engine.clone());
             }
         }
-        let models = tokio::task::spawn_blocking(voice::load_models)
+        let engine = tokio::task::spawn_blocking(voice::load_engine)
             .await
             .map_err(|e| e.to_string())??;
-        let mut guard = self.voice_models.lock().await;
+        let mut guard = self.voice_engine.lock().await;
         if let Some(existing) = guard.as_ref() {
             return Ok(existing.clone());
         }
-        *guard = Some(models.clone());
-        Ok(models)
+        *guard = Some(engine.clone());
+        Ok(engine)
+    }
+
+    pub async fn voice_devices(&self) -> Value {
+        let devices = tokio::task::spawn_blocking(voice::list_input_devices)
+            .await
+            .unwrap_or_default();
+        json!({"devices": devices})
     }
 
     pub async fn voice_start(self: &Arc<Self>) -> Result<Value, String> {
@@ -1350,25 +1000,46 @@ impl AppState {
         if guard.is_some() {
             return Err("recording is already in progress".into());
         }
-        let recorder = voice::Recorder::start()?;
+        let engine = self.ensure_voice_engine().await?;
+        let cfg = self.config.lock().await.clone();
+        let recorder = voice::Recorder::start(
+            cfg.voice_max_seconds.clamp(10, 600),
+            cfg.voice_input_device.clone(),
+        )?;
+        let shared = recorder.shared.clone();
         *guard = Some(recorder);
         drop(guard);
+        let stop = Arc::new(AtomicBool::new(false));
+        *self.voice_live_stop.lock().await = Some(stop.clone());
         let state = self.clone();
-        tokio::spawn(async move {
-            let _ = state.ensure_voice_models().await;
-        });
+        let language = cfg.voice_language.clone();
+        std::thread::Builder::new()
+            .name("voice-live".into())
+            .spawn(move || {
+                voice::run_live_session(engine, shared, language, stop, move |ev| {
+                    state.emit(ev);
+                });
+            })
+            .map_err(|e| format!("failed to spawn live voice thread: {e}"))?;
         Ok(json!({"ok": true}))
     }
 
     pub async fn voice_cancel(&self) -> Result<Value, String> {
+        if let Some(stop) = self.voice_live_stop.lock().await.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         let recorder = self.voice_recorder.lock().await.take();
         if let Some(recorder) = recorder {
             let _ = tokio::task::spawn_blocking(move || recorder.cancel()).await;
         }
+        self.emit(json!({"type": "voice/live", "level": 0.0, "text": "", "recording": false}));
         Ok(json!({"ok": true}))
     }
 
     pub async fn voice_stop(self: &Arc<Self>) -> Result<Value, String> {
+        if let Some(stop) = self.voice_live_stop.lock().await.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         let recorder = self
             .voice_recorder
             .lock()
@@ -1378,28 +1049,23 @@ impl AppState {
         let (raw, rate) = tokio::task::spawn_blocking(move || recorder.stop())
             .await
             .map_err(|e| e.to_string())??;
+        self.emit(json!({"type": "voice/live", "level": 0.0, "text": "", "recording": false}));
         let duration_ms = if rate > 0 {
             (raw.len() as u64 * 1000 / rate as u64) as u32
         } else {
             0
         };
-        let lang = {
-            let cfg = self.config.lock().await;
-            if cfg.voice_language == "en" {
-                "en".to_string()
-            } else {
-                "fa".to_string()
-            }
-        };
-        let models = self.ensure_voice_models().await?;
+        let pref = self.config.lock().await.voice_language.clone();
+        let engine = self.ensure_voice_engine().await?;
         let started = Instant::now();
-        let lang_out = lang.clone();
-        let text = tokio::task::spawn_blocking(move || {
+        let (text, lang) = tokio::task::spawn_blocking(move || {
             if rate == 0 || raw.len() < (rate as usize / 10).max(1) {
-                return Ok::<String, String>(String::new());
+                return Ok::<(String, String), String>((String::new(), "fa".into()));
             }
             let pcm = voice::resample_to_16k(&raw, rate);
-            voice::transcribe_samples(&models, &pcm, &lang)
+            let lang = engine.resolve_language(&pcm, &pref);
+            let text = voice::transcribe_samples(&engine.models, &pcm, &lang)?;
+            Ok((text, lang))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -1407,7 +1073,7 @@ impl AppState {
             "text": text,
             "durationMs": duration_ms,
             "elapsedMs": started.elapsed().as_millis() as u64,
-            "lang": lang_out,
+            "lang": lang,
         }))
     }
 
@@ -1498,87 +1164,6 @@ fn parse_skill_frontmatter(text: &str) -> (Option<String>, Option<String>) {
     }
     flush(&current_key, &mut buffer, &mut name, &mut description);
     (name, description)
-}
-
-fn fetch_account_usage_blocking(distro: &str, agy: &str, token_path: &str) -> Result<Value, String> {
-    let script = r#"set -e
-agy="$1"
-src="$2"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/.gemini/antigravity-cli"
-cp "$src" "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
-chmod 600 "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
-HOME="$tmp" timeout 12 "$agy" -p /usage --output-format json 2>/dev/null
-"#;
-    let args = vec![agy.to_string(), token_path.to_string()];
-    let out = wsl::run_bash_script(distro, script, &args)?;
-    if out.code != 0 {
-        let msg = if !out.stderr.trim().is_empty() {
-            out.stderr.trim().to_string()
-        } else {
-            format!("usage fetch failed (code {})", out.code)
-        };
-        return Err(msg);
-    }
-    let root: Value = serde_json::from_str(out.stdout.trim())
-        .map_err(|e| format!("invalid usage response: {e}"))?;
-    let groups = root
-        .pointer("/command/data/groups")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut stats = json!({
-        "gemini_5h": [100, null],
-        "gemini_weekly": [100, null],
-        "claude_5h": [100, null],
-        "claude_weekly": [100, null],
-    });
-    for g in groups {
-        let gname = g
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_lowercase();
-        let buckets = g
-            .get("buckets")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for b in buckets {
-            let bid = b.get("id").and_then(Value::as_str).unwrap_or("");
-            let window = b.get("window").and_then(Value::as_str).unwrap_or("");
-            let rem = (b
-                .get("remaining_fraction")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-                * 100.0) as i64;
-            let reset = b.get("reset_time").cloned().unwrap_or(Value::Null);
-            let key = if gname.contains("gemini") {
-                if window == "5h" || bid.contains("5h") {
-                    Some("gemini_5h")
-                } else if window == "weekly" || bid.contains("weekly") {
-                    Some("gemini_weekly")
-                } else {
-                    None
-                }
-            } else if gname.contains("claude") || gname.contains("3p") || gname.contains("gpt") {
-                if window == "5h" || bid.contains("5h") {
-                    Some("claude_5h")
-                } else if window == "weekly" || bid.contains("weekly") {
-                    Some("claude_weekly")
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(k) = key {
-                stats[k] = json!([rem, reset]);
-            }
-        }
-    }
-    Ok(stats)
 }
 
 fn mime_for_path(path: &str) -> &'static str {
@@ -1689,4 +1274,29 @@ fn base64_encode(bytes: &[u8]) -> String {
         out.push('=');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_skill_frontmatter() {
+        let text = "---\nname: my-skill\ndescription: >-\n  First line\n  second line\n---\n# Body";
+        let (name, desc) = parse_skill_frontmatter(text);
+        assert_eq!(name.as_deref(), Some("my-skill"));
+        assert_eq!(desc.as_deref(), Some("First line second line"));
+    }
+
+    #[test]
+    fn resolves_account_keys() {
+        let manifest = json!({
+            "alice": {"email":"alice"},
+            "bob@example.com": {"email":"bob@example.com"},
+            "__active__": "alice"
+        });
+        assert_eq!(AppState::resolve_account_key(&manifest, "1").as_deref(), Some("alice"));
+        assert_eq!(AppState::resolve_account_key(&manifest, "bob").as_deref(), Some("bob@example.com"));
+        assert_eq!(AppState::resolve_account_key(&manifest, "nope"), None);
+    }
 }

@@ -23,11 +23,26 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck frontend
+        run: bun run typecheck
+
+      - name: Frontend tests
+        run: bun run test
 
       - name: Build frontend
-        run: |
-          bun install --frozen-lockfile
-          bun run build
+        run: bun run build
+
+      - name: Backend tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Backend clippy
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets
 
       - name: Build Windows executable
         run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
@@ -38,11 +53,53 @@ jobs:
           Copy-Item src-tauri/target/release/agy-desktop.exe agy-desktop.exe
           Compress-Archive -Path agy-desktop.exe, README.md, LICENSE, NOTICE, CHANGELOG.md -DestinationPath agy-desktop-windows-x64.zip
 
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+            $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          }
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          Copy-Item agy-desktop.exe bin\agy-desktop.exe
+          & $nsis installer\agy-desktop.nsi
+          Move-Item bin\agy-desktop-setup-*.exe . -Force
+
+      - name: Optional code signing
+        shell: pwsh
+        env:
+          AGY_SIGN_PFX: ${{ secrets.AGY_SIGN_PFX }}
+          AGY_SIGN_PASSWORD: ${{ secrets.AGY_SIGN_PASSWORD }}
+        run: |
+          if ($env:AGY_SIGN_PFX -and $env:AGY_SIGN_PASSWORD) {
+            $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:AGY_SIGN_PFX))
+            $env:AGY_SIGN_PFX = $pfx
+            ./scripts/sign-windows.ps1 -File agy-desktop.exe
+            ./scripts/sign-windows.ps1 -File (Get-ChildItem agy-desktop-setup-*.exe | Select-Object -First 1).FullName
+          } else {
+            Write-Host "No signing secrets configured; publishing unsigned binaries."
+          }
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $files = @("agy-desktop.exe", "agy-desktop-windows-x64.zip") + (Get-ChildItem agy-desktop-setup-*.exe | ForEach-Object { $_.Name })
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+            "$hash  $f"
+          }
+          Set-Content -Path SHA256SUMS -Value $lines -Encoding ascii
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: agy-desktop-windows-x64
-          path: agy-desktop-windows-x64.zip
+          path: |
+            agy-desktop-windows-x64.zip
+            agy-desktop-setup-*.exe
+            SHA256SUMS
 
       - name: Attach to GitHub release
         if: startsWith(github.ref, 'refs/tags/')
@@ -51,3 +108,5 @@ jobs:
           files: |
             agy-desktop.exe
             agy-desktop-windows-x64.zip
+            agy-desktop-setup-*.exe
+            SHA256SUMS

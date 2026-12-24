@@ -19,8 +19,12 @@ import type { Config, ModelInfo } from '../lib/types'
 import { api } from '../lib/api'
 import {
   activeProject,
+  appUpdate,
+  appUpdating,
   availableModels,
+  checkAppUpdate,
   config,
+  installAppUpdate,
   logout,
   openLogin,
   patchConfig,
@@ -43,6 +47,16 @@ const usageText = ref('')
 const usageLoading = ref(false)
 const updateBusy = ref(false)
 const updateOutput = ref('')
+const voiceDevices = ref<string[]>([])
+const manageTab = ref<'mcp' | 'plugins' | 'agents'>('mcp')
+const manageLoading = ref(false)
+const mcpItems = ref<{ name: string; type: string; status: string; target: string }[]>([])
+const pluginItems = ref<any[]>([])
+const agentItems = ref<string[]>([])
+const mcpName = ref('')
+const mcpType = ref('stdio')
+const mcpTarget = ref('')
+const mcpArgs = ref('')
 const cmd = ref('usage')
 const cmdOut = ref('')
 const cmdErr = ref('')
@@ -75,7 +89,127 @@ watch(settingsOpen, (open) => {
   cmd.value = 'usage'
   void runCmd()
   void loadUsage()
+  void loadDevices()
+  void loadManage()
 })
+
+watch(tab, (v) => {
+  if (v === 'agy' && settingsOpen.value) void loadManage()
+})
+
+async function loadDevices() {
+  try {
+    const res = await api.get('/api/voice/devices')
+    voiceDevices.value = Array.isArray(res.devices) ? res.devices : []
+  } catch {
+    voiceDevices.value = []
+  }
+}
+
+async function loadManage() {
+  manageLoading.value = true
+  try {
+    if (manageTab.value === 'mcp') {
+      const res = await api.post('/api/cli', { args: ['mcp', 'list'], cwd: activeProject.value })
+      const lines = String(res.stdout || '').split('\n').map((l: string) => l.trim()).filter(Boolean)
+      const items: { name: string; type: string; status: string; target: string }[] = []
+      for (const line of lines) {
+        if (/^NAME\s/i.test(line)) continue
+        const m = line.match(/^(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/)
+        if (m) items.push({ name: m[1], type: m[2], status: m[3], target: m[4] || '' })
+      }
+      mcpItems.value = items
+    } else if (manageTab.value === 'plugins') {
+      const res = await api.post('/api/cli', { args: ['plugin', 'list', '--json'], cwd: activeProject.value })
+      let parsed: any = []
+      try {
+        parsed = JSON.parse(String(res.stdout || '[]'))
+      } catch {
+        parsed = []
+      }
+      pluginItems.value = Array.isArray(parsed) ? parsed : []
+    } else {
+      const res = await api.post('/api/cli', { args: ['agents'], cwd: activeProject.value })
+      agentItems.value = String(res.stdout || '')
+        .split('\n')
+        .map((l: string) => l.trim())
+        .filter((l: string) => l && !l.startsWith('Error'))
+    }
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    manageLoading.value = false
+  }
+}
+
+function splitSimpleArgs(input: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quote: string | null = null
+  for (const ch of input.trim()) {
+    if (quote) {
+      if (ch === quote) quote = null
+      else cur += ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (/\s/.test(ch)) {
+      if (cur) {
+        out.push(cur)
+        cur = ''
+      }
+    } else {
+      cur += ch
+    }
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
+async function runManage(args: string[]) {
+  try {
+    const res = await api.post('/api/cli', { args, cwd: activeProject.value })
+    if (res.code && res.code !== 0) {
+      toast(String(res.stderr || res.stdout || 'command failed').trim(), 'error')
+    } else {
+      toast(t('saved'), 'success')
+    }
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
+  await loadManage()
+}
+
+async function toggleMcp(item: { name: string; status: string }) {
+  const action = item.status === 'enabled' ? 'disable' : 'enable'
+  await runManage(['mcp', action, item.name])
+}
+async function removeMcp(name: string) {
+  if (!confirm(`Remove MCP server ${name}?`)) return
+  await runManage(['mcp', 'remove', name])
+}
+async function addMcp() {
+  const name = mcpName.value.trim()
+  const target = mcpTarget.value.trim()
+  if (!name || !target) return
+  const args = ['mcp', 'add']
+  if (mcpType.value === 'http') args.push('--type', 'http')
+  args.push(name, target, ...splitSimpleArgs(mcpArgs.value))
+  await runManage(args)
+  mcpName.value = ''
+  mcpTarget.value = ''
+  mcpArgs.value = ''
+}
+async function togglePlugin(p: any) {
+  const name = p.name || p.id || ''
+  if (!name) return
+  const enabled = p.enabled === true || p.status === 'enabled'
+  await runManage(['plugin', enabled ? 'disable' : 'enable', name])
+}
+async function removePlugin(p: any) {
+  const name = p.name || p.id || ''
+  if (!name || !confirm(`Uninstall plugin ${name}?`)) return
+  await runManage(['plugin', 'uninstall', name])
+}
 
 async function loadDefaults() {
   try {
@@ -322,9 +456,40 @@ async function doLogout() {
                     >
                       <option value="fa">فارسی</option>
                       <option value="en">English</option>
+                      <option value="auto">{{ t('voiceAuto') }}</option>
                     </select>
                     <p class="mt-1.5 text-[11px] leading-5 text-muted">{{ t('voiceLanguageHint') }}</p>
                   </div>
+                  <div class="mb-5 grid max-w-lg grid-cols-2 gap-3">
+                    <div>
+                      <label class="mb-1.5 block text-xs font-medium">{{ t('voiceMaxSecondsLabel') }}</label>
+                      <input
+                        v-model.number="form.voiceMaxSeconds"
+                        type="number"
+                        min="10"
+                        max="600"
+                        class="w-full rounded-lg border border-border bg-panel2 px-3 py-2 text-xs outline-none focus:border-accent/50"
+                      />
+                    </div>
+                    <div>
+                      <label class="mb-1.5 block text-xs font-medium">{{ t('voiceInputDeviceLabel') }}</label>
+                      <select
+                        :value="form.voiceInputDevice || ''"
+                        class="w-full rounded-lg border border-border bg-panel2 px-3 py-2 text-xs outline-none focus:border-accent/50"
+                        @change="form.voiceInputDevice = ($event.target as HTMLSelectElement).value || null"
+                      >
+                        <option value="">{{ t('voiceInputDeviceDefault') }}</option>
+                        <option v-for="d in voiceDevices" :key="d" :value="d">{{ d }}</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label class="mb-5 flex max-w-lg cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <input v-model="form.voicePushToTalk" type="checkbox" class="mt-1 accent-[var(--accent)]" />
+                    <span>
+                      <span class="block text-xs font-medium">{{ t('voicePushToTalkLabel') }}</span>
+                      <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('voicePushToTalkHint') }}</span>
+                    </span>
+                  </label>
                   <div class="mb-5">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('wslDistroLabel') }}</label>
                     <input
@@ -552,6 +717,79 @@ async function doLogout() {
                     >{{ usageLoading ? t('loading') : usageText }}</pre>
                   </div>
 
+                  <div class="mb-5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <div class="mb-2 flex flex-wrap items-center gap-1.5">
+                      <button
+                        v-for="mt in (['mcp', 'plugins', 'agents'] as const)"
+                        :key="mt"
+                        type="button"
+                        class="rounded-lg px-2.5 py-1 text-[11px] transition-colors"
+                        :class="manageTab === mt ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-panel2 hover:text-text'"
+                        @click="manageTab = mt; loadManage()"
+                      >
+                        {{ mt === 'mcp' ? 'MCP Servers' : mt === 'plugins' ? 'Plugins' : 'Agents' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="ms-auto inline-flex items-center gap-1 rounded-lg border border-border bg-panel2 px-2 py-1 text-[11px] text-muted hover:text-text"
+                        @click="loadManage()"
+                      >
+                        <RefreshCw class="h-3 w-3" :class="manageLoading ? 'spin' : ''" />
+                        {{ t('refresh') }}
+                      </button>
+                    </div>
+                    <div v-if="manageLoading" class="py-3 text-center text-[11px] text-muted">{{ t('loading') }}</div>
+                    <template v-else-if="manageTab === 'mcp'">
+                      <div v-if="mcpItems.length === 0" class="py-2 text-[11px] text-muted">No MCP servers configured.</div>
+                      <div class="mb-3 flex flex-col gap-1.5">
+                        <div v-for="item in mcpItems" :key="item.name" class="flex items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11px]">
+                          <span class="mono shrink-0 font-semibold text-text" dir="ltr">{{ item.name }}</span>
+                          <span class="shrink-0 rounded bg-panel2 px-1.5 py-0.5 text-[10px] text-muted">{{ item.type }}</span>
+                          <span class="min-w-0 flex-1 truncate text-muted mono" dir="ltr">{{ item.target }}</span>
+                          <span
+                            class="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                            :class="item.status === 'enabled' ? 'bg-success/10 text-success' : 'bg-panel3 text-muted'"
+                          >{{ item.status }}</span>
+                          <button type="button" class="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-text" @click="toggleMcp(item)">
+                            {{ item.status === 'enabled' ? 'Disable' : 'Enable' }}
+                          </button>
+                          <button type="button" class="shrink-0 rounded-md border border-danger/30 px-1.5 py-0.5 text-[10px] text-danger hover:bg-danger-soft" @click="removeMcp(item.name)">
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                      <div class="rounded-lg border border-border/70 bg-panel p-2.5">
+                        <div class="mb-1.5 text-[11px] font-medium text-muted">Add MCP server</div>
+                        <div class="mb-2 grid grid-cols-3 gap-2">
+                          <input v-model="mcpName" placeholder="name" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
+                          <select v-model="mcpType" class="rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none">
+                            <option value="stdio">stdio</option>
+                            <option value="http">http</option>
+                          </select>
+                          <input v-model="mcpTarget" placeholder="command or URL" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
+                        </div>
+                        <div class="flex gap-2">
+                          <input v-model="mcpArgs" placeholder="arguments (optional)" class="mono min-w-0 flex-1 rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
+                          <button type="button" class="rounded-lg bg-accent px-3 py-1.5 text-[11px] font-semibold text-[#0b1020] hover:bg-accent-strong" @click="addMcp()">Add</button>
+                        </div>
+                      </div>
+                    </template>
+                    <template v-else-if="manageTab === 'plugins'">
+                      <div v-if="pluginItems.length === 0" class="py-2 text-[11px] text-muted">No plugins installed.</div>
+                      <div v-for="(p, idx) in pluginItems" :key="p.name || p.id || idx" class="mb-1.5 flex items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11px]">
+                        <span class="min-w-0 flex-1 truncate font-medium" dir="ltr">{{ p.name || p.id || JSON.stringify(p) }}</span>
+                        <button type="button" class="rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-text" @click="togglePlugin(p)">
+                          {{ (p.enabled === true || p.status === 'enabled') ? 'Disable' : 'Enable' }}
+                        </button>
+                        <button type="button" class="rounded-md border border-danger/30 px-1.5 py-0.5 text-[10px] text-danger hover:bg-danger-soft" @click="removePlugin(p)">Uninstall</button>
+                      </div>
+                    </template>
+                    <template v-else>
+                      <div v-if="agentItems.length === 0" class="py-2 text-[11px] text-muted">No custom agents found.</div>
+                      <div v-for="a in agentItems" :key="a" class="mb-1 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11px] mono" dir="ltr">{{ a }}</div>
+                    </template>
+                  </div>
+
                   <div>
                     <div class="mb-2 text-xs font-semibold">{{ t('agyConsole') }}</div>
                     <p class="mb-2 text-[11px] leading-5 text-muted">{{ t('agyConsoleHint') }}</p>
@@ -615,10 +853,35 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.2.5</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.3.0</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>
+                  <div class="mt-4 rounded-xl border border-border bg-panel2/40 p-3">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel2 px-2.5 py-1.5 text-[11px] text-muted hover:text-text"
+                        @click="checkAppUpdate(true)"
+                      >
+                        <RefreshCw class="h-3.5 w-3.5" />
+                        {{ t('checkAppUpdate') }}
+                      </button>
+                      <span v-if="appUpdate?.latest" class="text-[11px] text-muted" dir="ltr">
+                        latest: {{ appUpdate.latest }}
+                      </span>
+                      <button
+                        v-if="appUpdate?.updateAvailable"
+                        type="button"
+                        :disabled="appUpdating"
+                        class="inline-flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-[11px] font-semibold text-[#0b1020] hover:bg-accent-strong disabled:opacity-50"
+                        @click="installAppUpdate()"
+                      >
+                        <LoaderCircle v-if="appUpdating" class="spin h-3.5 w-3.5" />
+                        {{ appUpdating ? t('appUpdateInstalling') : t('appUpdateButton') }}
+                      </button>
+                    </div>
+                  </div>
                   <ul class="mt-4 flex list-disc flex-col gap-1.5 ps-5 text-xs leading-6 text-muted">
                     <li>Rust backend + WebView2 (wry/tao)</li>
                     <li>Vue 3 + Tailwind CSS 4 + Vite</li>

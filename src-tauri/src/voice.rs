@@ -1,8 +1,12 @@
+use serde_json::{json, Value};
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const ASR_MODEL_GZ: &[u8] = include_bytes!("../assets/models/en-fa.tzf.gz");
 const VAD_MODEL_GZ: &[u8] = include_bytes!("../assets/models/silero_vad.onnx.gz");
+const LID_MODEL_GZ: &[u8] = include_bytes!("../assets/models/tinylid.bin.gz");
 
 fn gunzip(compressed: &[u8], label: &str) -> Result<Vec<u8>, String> {
     let mut decoder = flate2::read::GzDecoder::new(compressed);
@@ -13,8 +17,42 @@ fn gunzip(compressed: &[u8], label: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Load the embedded en-fa tinyasr model and Silero VAD once (fully offline).
-pub fn load_models() -> Result<Arc<tinyasr::Models>, String> {
+pub struct VoiceEngine {
+    pub models: Arc<tinyasr::Models>,
+    pub vad_bytes: Vec<u8>,
+    lid: Mutex<Option<tinyasr::lid::Model>>,
+}
+
+impl VoiceEngine {
+    pub fn detect_language(&self, samples_16k: &[f32]) -> Option<String> {
+        if samples_16k.len() < 1600 {
+            return None;
+        }
+        let mut guard = self.lid.lock().ok()?;
+        if guard.is_none() {
+            let bytes = gunzip(LID_MODEL_GZ, "tinylid.bin.gz").ok()?;
+            let mut model = tinyasr::lid::Model::from_bytes(&bytes).ok()?;
+            model.set_vad(&self.vad_bytes).ok()?;
+            *guard = Some(model);
+        }
+        let model = guard.as_ref()?;
+        let langs = self.models.langs();
+        model.detect(samples_16k, &langs).map(|(lang, _p)| lang)
+    }
+
+    pub fn resolve_language(&self, samples_16k: &[f32], pref: &str) -> String {
+        if pref == "en" || pref == "fa" {
+            return pref.to_string();
+        }
+        // "auto" (or anything else): use tinylid, fall back to Persian.
+        self.detect_language(samples_16k)
+            .map(|l| if l == "en" { "en".to_string() } else { "fa".to_string() })
+            .unwrap_or_else(|| "fa".to_string())
+    }
+}
+
+/// Load the embedded en-fa tinyasr model, Silero VAD and tinylid language ID model once.
+pub fn load_engine() -> Result<Arc<VoiceEngine>, String> {
     let asr = gunzip(ASR_MODEL_GZ, "en-fa.tzf.gz")?;
     let vad = gunzip(VAD_MODEL_GZ, "silero_vad.onnx.gz")?;
     let mut models = tinyasr::Models::load(tinyasr::Files {
@@ -26,7 +64,11 @@ pub fn load_models() -> Result<Arc<tinyasr::Models>, String> {
         .map(|n| n.get())
         .unwrap_or(4);
     models.set_threads(cores.saturating_sub(1).clamp(1, 4));
-    Ok(Arc::new(models))
+    Ok(Arc::new(VoiceEngine {
+        models: Arc::new(models),
+        vad_bytes: vad,
+        lid: Mutex::new(None),
+    }))
 }
 
 /// Resample mono f32 audio to the 16 kHz expected by tinyasr (windowed sinc / Lanczos).
@@ -83,6 +125,143 @@ pub fn resample_to_16k(input: &[f32], src_rate: u32) -> Vec<f32> {
     out
 }
 
+fn words_to_string(words: &[tinyasr::Word]) -> String {
+    let mut out = String::new();
+    let mut has_any = false;
+    for word in words {
+        if has_any && !word.join {
+            out.push(' ');
+        }
+        out.push_str(&word.text);
+        has_any = true;
+    }
+    out
+}
+
+fn apply_session_events(
+    events: Vec<tinyasr::Event>,
+    committed: &mut String,
+    partial: &mut String,
+) {
+    for event in events {
+        match event {
+            tinyasr::Event::Commit(words) => {
+                if !committed.is_empty() && !words.is_empty() {
+                    // tinyasr Word::join only applies inside a chunk; separate commits need a space.
+                    let first = &words[0];
+                    if !first.join {
+                        committed.push(' ');
+                    }
+                }
+                committed.push_str(&words_to_string(&words));
+            }
+            tinyasr::Event::Replace(words) => {
+                *committed = words_to_string(&words);
+            }
+            tinyasr::Event::Partial { open, tail } => {
+                let mut all = open;
+                all.extend(tail);
+                *partial = words_to_string(&all);
+            }
+            tinyasr::Event::Eou { .. } => {}
+        }
+    }
+}
+
+/// Live streaming worker: emits `voice/live` events with audio level + partial text while recording.
+pub fn run_live_session(
+    engine: Arc<VoiceEngine>,
+    shared: Arc<CaptureShared>,
+    language_pref: String,
+    stop: Arc<AtomicBool>,
+    emit: impl Fn(Value) + Send + 'static,
+) {
+    let mut read_offset = 0usize;
+    let mut pending_raw: Vec<f32> = Vec::new();
+    let mut auto_buffer: Vec<f32> = Vec::new();
+    let mut session: Option<tinyasr::Session> = None;
+    let mut chosen_lang: Option<String> = None;
+    let mut committed = String::new();
+    let mut partial = String::new();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    let mut make_session = |lang: &str| -> Option<tinyasr::Session> {
+        tinyasr::Session::new(
+            &engine.models,
+            lang,
+            tinyasr::Options {
+                low_cpu: true,
+                ..Default::default()
+            },
+        )
+        .ok()
+    };
+
+    while !stop.load(Ordering::Relaxed) {
+        let (new_raw, new_off) = shared.copy_from(read_offset);
+        read_offset = new_off;
+        if !new_raw.is_empty() {
+            pending_raw.extend(new_raw);
+        }
+        let rate = shared.sample_rate();
+        if !pending_raw.is_empty() && rate > 0 {
+            let pcm = resample_to_16k(&pending_raw, rate);
+            pending_raw.clear();
+            if chosen_lang.is_none() {
+                if language_pref == "fa" || language_pref == "en" {
+                    chosen_lang = Some(language_pref.clone());
+                    session = make_session(&language_pref);
+                    if let Some(sess) = session.as_mut() {
+                        let events = sess.push(&pcm);
+                        apply_session_events(events, &mut committed, &mut partial);
+                    }
+                } else {
+                    auto_buffer.extend_from_slice(&pcm);
+                    if auto_buffer.len() >= 16_000 * 6 / 5 {
+                        let lang = engine
+                            .detect_language(&auto_buffer)
+                            .map(|l| if l == "en" { "en".to_string() } else { "fa".to_string() })
+                            .unwrap_or_else(|| "fa".to_string());
+                        chosen_lang = Some(lang.clone());
+                        session = make_session(&lang);
+                        if let Some(sess) = session.as_mut() {
+                            let events = sess.push(&auto_buffer);
+                            apply_session_events(events, &mut committed, &mut partial);
+                        }
+                        auto_buffer.clear();
+                    }
+                }
+            } else if let Some(sess) = session.as_mut() {
+                let events = sess.push(&pcm);
+                apply_session_events(events, &mut committed, &mut partial);
+            }
+        }
+        if last_emit.elapsed() >= Duration::from_millis(140) {
+            let mut text = committed.clone();
+            if !partial.is_empty() {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(&partial);
+            }
+            emit(json!({
+                "type": "voice/live",
+                "level": shared.level(),
+                "text": text.trim(),
+                "language": chosen_lang,
+                "recording": true,
+            }));
+            last_emit = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(110));
+    }
+    if let Some(sess) = session.as_mut() {
+        let events = sess.finish();
+        apply_session_events(events, &mut committed, &mut partial);
+    }
+    emit(json!({"type": "voice/live", "level": 0.0, "text": "", "recording": false}));
+}
+
 /// Transcribe 16 kHz mono f32 samples using a loaded model.
 pub fn transcribe_samples(
     models: &tinyasr::Models,
@@ -110,40 +289,111 @@ pub fn transcribe_samples(
     Ok(out.trim().to_string())
 }
 
+pub struct CaptureShared {
+    data: Mutex<Vec<f32>>,
+    level: AtomicU32,
+    sample_rate: AtomicU32,
+    overflow: AtomicBool,
+}
+
+impl CaptureShared {
+    fn new() -> Self {
+        Self {
+            data: Mutex::new(Vec::new()),
+            level: AtomicU32::new(0),
+            sample_rate: AtomicU32::new(0),
+            overflow: AtomicBool::new(false),
+        }
+    }
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate.load(Ordering::Relaxed)
+    }
+    pub fn overflow(&self) -> bool {
+        self.overflow.load(Ordering::Relaxed)
+    }
+    pub fn copy_from(&self, offset: usize) -> (Vec<f32>, usize) {
+        let Ok(guard) = self.data.lock() else {
+            return (Vec::new(), offset);
+        };
+        if offset >= guard.len() {
+            return (Vec::new(), guard.len());
+        }
+        (guard[offset..].to_vec(), guard.len())
+    }
+}
+
 #[cfg(windows)]
 pub use capture::Recorder;
+
+#[cfg(windows)]
+pub fn list_input_devices() -> Vec<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let Ok(devices) = host.input_devices() else {
+        return Vec::new();
+    };
+    devices
+        .filter_map(|d| d.description().ok().map(|desc| desc.name().to_owned()))
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn list_input_devices() -> Vec<String> {
+    Vec::new()
+}
 
 #[cfg(windows)]
 mod capture {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{ErrorKind, FromSample, I24, SampleFormat, SizedSample, StreamConfig};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread::{self, JoinHandle};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
-    struct SharedSamples {
-        data: std::sync::Mutex<Vec<f32>>,
-        failed: std::sync::Mutex<Option<String>>,
-        overflow: AtomicBool,
+    struct SharedState {
+        capture: Arc<CaptureShared>,
+        failed: Mutex<Option<String>>,
     }
 
     pub struct Recorder {
         stop_tx: Option<mpsc::Sender<()>>,
         join: Option<JoinHandle<Result<(Vec<f32>, u32), String>>>,
         pub started: Instant,
+        pub shared: Arc<CaptureShared>,
     }
 
     impl Recorder {
-        pub fn start() -> Result<Self, String> {
+        pub fn start(max_seconds: u32, device_name: Option<String>) -> Result<Self, String> {
             let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
             let (stop_tx, stop_rx) = mpsc::channel::<()>();
+            let shared = Arc::new(CaptureShared::new());
+            let shared_thread = shared.clone();
+            let max_samples = (max_seconds.max(10) as usize) * 192_000; // upper bound; refined after rate known
             let join = thread::Builder::new()
                 .name("voice-capture".into())
                 .spawn(move || -> Result<(Vec<f32>, u32), String> {
                     let host = cpal::default_host();
-                    let device = match host.default_input_device() {
+                    let device = if let Some(wanted) = device_name.as_deref().filter(|s| !s.trim().is_empty()) {
+                        let mut found = None;
+                        if let Ok(devices) = host.input_devices() {
+                            for d in devices {
+                                if let Ok(desc) = d.description() {
+                                    if desc.name() == wanted {
+                                        found = Some(d);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        found.or_else(|| host.default_input_device())
+                    } else {
+                        host.default_input_device()
+                    };
+                    let device = match device {
                         Some(d) => d,
                         None => {
                             let msg = "No microphone input device found".to_string();
@@ -168,15 +418,16 @@ mod capture {
                         let _ = ready_tx.send(Err(msg.clone()));
                         return Err(msg);
                     }
+                    let cap = max_samples.min((max_seconds.max(10) as usize) * rate as usize);
+                    shared_thread.sample_rate.store(rate, Ordering::Relaxed);
 
-                    let samples = Arc::new(SharedSamples {
-                        data: std::sync::Mutex::new(Vec::new()),
-                        failed: std::sync::Mutex::new(None),
-                        overflow: AtomicBool::new(false),
+                    let state = Arc::new(SharedState {
+                        capture: shared_thread,
+                        failed: Mutex::new(None),
                     });
-                    let cb_samples = samples.clone();
-                    let err_samples = samples.clone();
-                    let stream = match build_stream(&device, config, format, channels, cb_samples) {
+                    let cb_state = state.clone();
+                    let err_state = state.clone();
+                    let stream = match build_stream(&device, config, format, channels, cb_state, cap) {
                         Ok(s) => s,
                         Err(e) => {
                             let msg = format!("Cannot open microphone: {e}");
@@ -184,22 +435,21 @@ mod capture {
                             return Err(msg);
                         }
                     };
-                    let err_stream = stream;
-                    if let Err(e) = err_stream.play() {
+                    let stream = stream;
+                    if let Err(e) = stream.play() {
                         let msg = format!("Cannot start microphone recording: {e}");
                         let _ = ready_tx.send(Err(msg.clone()));
                         return Err(msg);
                     }
                     let _ = ready_tx.send(Ok(()));
                     let _ = stop_rx.recv();
-                    let _ = err_stream.pause();
-                    drop(err_stream);
-                    // give the audio thread a moment to deliver the final callback
+                    let _ = stream.pause();
+                    drop(stream);
                     thread::sleep(Duration::from_millis(30));
-                    if let Some(err) = err_samples.failed.lock().ok().and_then(|mut g| g.take()) {
+                    if let Some(err) = err_state.failed.lock().ok().and_then(|mut g| g.take()) {
                         return Err(err);
                     }
-                    let mut guard = samples.data.lock().map_err(|e| e.to_string())?;
+                    let mut guard = state.capture.data.lock().map_err(|e| e.to_string())?;
                     Ok((std::mem::take(&mut *guard), rate))
                 })
                 .map_err(|e| format!("failed to spawn audio thread: {e}"))?;
@@ -209,6 +459,7 @@ mod capture {
                     stop_tx: Some(stop_tx),
                     join: Some(join),
                     started: Instant::now(),
+                    shared,
                 }),
                 Ok(Err(e)) => {
                     let _ = stop_tx.send(());
@@ -251,17 +502,18 @@ mod capture {
         config: StreamConfig,
         format: SampleFormat,
         channels: usize,
-        samples: Arc<SharedSamples>,
+        state: Arc<SharedState>,
+        max_samples: usize,
     ) -> Result<cpal::Stream, cpal::Error> {
         match format {
-            SampleFormat::U8 => build::<u8>(device, config, channels, samples),
-            SampleFormat::U16 => build::<u16>(device, config, channels, samples),
-            SampleFormat::I16 => build::<i16>(device, config, channels, samples),
-            SampleFormat::I24 => build::<I24>(device, config, channels, samples),
-            SampleFormat::I32 => build::<i32>(device, config, channels, samples),
-            SampleFormat::I64 => build::<i64>(device, config, channels, samples),
-            SampleFormat::F32 => build::<f32>(device, config, channels, samples),
-            SampleFormat::F64 => build::<f64>(device, config, channels, samples),
+            SampleFormat::U8 => build::<u8>(device, config, channels, state, max_samples),
+            SampleFormat::U16 => build::<u16>(device, config, channels, state, max_samples),
+            SampleFormat::I16 => build::<i16>(device, config, channels, state, max_samples),
+            SampleFormat::I24 => build::<I24>(device, config, channels, state, max_samples),
+            SampleFormat::I32 => build::<i32>(device, config, channels, state, max_samples),
+            SampleFormat::I64 => build::<i64>(device, config, channels, state, max_samples),
+            SampleFormat::F32 => build::<f32>(device, config, channels, state, max_samples),
+            SampleFormat::F64 => build::<f64>(device, config, channels, state, max_samples),
             _ => Err(ErrorKind::UnsupportedConfig.into()),
         }
     }
@@ -270,13 +522,14 @@ mod capture {
         device: &cpal::Device,
         config: StreamConfig,
         channels: usize,
-        samples: Arc<SharedSamples>,
+        state: Arc<SharedState>,
+        max_samples: usize,
     ) -> Result<cpal::Stream, cpal::Error>
     where
         T: SizedSample,
         f32: FromSample<T>,
     {
-        let err_samples = samples.clone();
+        let err_state = state.clone();
         device.build_input_stream(
             config,
             move |data: &[T], _| {
@@ -290,16 +543,25 @@ mod capture {
                         .sum();
                     mono.push(sum / channels as f32);
                 }
-                if let Ok(mut guard) = samples.data.lock() {
-                    if guard.len() < 16_000 * 120 {
-                        guard.extend_from_slice(&mono);
-                    } else {
-                        samples.overflow.store(true, Ordering::Relaxed);
+                if !mono.is_empty() {
+                    let sum_sq: f32 = mono.iter().map(|s| s * s).sum();
+                    let rms = (sum_sq / mono.len() as f32).sqrt();
+                    let level = ((rms * 5.5).powf(0.7)).clamp(0.0, 1.0);
+                    state
+                        .capture
+                        .level
+                        .store(level.to_bits(), Ordering::Relaxed);
+                    if let Ok(mut guard) = state.capture.data.lock() {
+                        if guard.len() < max_samples {
+                            guard.extend_from_slice(&mono);
+                        } else {
+                            state.capture.overflow.store(true, Ordering::Relaxed);
+                        }
                     }
                 }
             },
             move |err| {
-                if let Ok(mut g) = err_samples.failed.lock() {
+                if let Ok(mut g) = err_state.failed.lock() {
                     if g.is_none() {
                         *g = Some(format!("microphone error: {err}"));
                     }
@@ -311,11 +573,14 @@ mod capture {
 }
 
 #[cfg(not(windows))]
-pub struct Recorder;
+pub struct Recorder {
+    pub started: Instant,
+    pub shared: Arc<CaptureShared>,
+}
 
 #[cfg(not(windows))]
 impl Recorder {
-    pub fn start() -> Result<Self, String> {
+    pub fn start(_max_seconds: u32, _device_name: Option<String>) -> Result<Self, String> {
         Err("voice input is only available in the Windows app".into())
     }
     pub fn stop(self) -> Result<(Vec<f32>, u32), String> {
@@ -334,7 +599,6 @@ mod tests {
     fn transcribe_external_wav() {
         let path = std::env::var("VOICE_TEST_WAV").expect("VOICE_TEST_WAV env var");
         let bytes = std::fs::read(&path).expect("read wav");
-        // minimal RIFF/WAVE parser: locate the "data" chunk
         let data_pos = bytes
             .windows(4)
             .position(|w| w == b"data")
@@ -344,11 +608,27 @@ mod tests {
             .chunks_exact(2)
             .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
             .collect();
-        let models = load_models().expect("load models");
-        eprintln!("model langs: {:?}", models.langs());
-        let lang = std::env::var("VOICE_TEST_LANG").unwrap_or_else(|_| "fa".into());
-        let text = transcribe_samples(&models, &samples, &lang).expect("transcribe");
+        let engine = load_engine().expect("load engine");
+        eprintln!("model langs: {:?}", engine.models.langs());
+        let preferred = std::env::var("VOICE_TEST_LANG").unwrap_or_else(|_| "auto".into());
+        let lang = engine.resolve_language(&samples, &preferred);
+        eprintln!("resolved lang: {lang}");
+        let text = transcribe_samples(&engine.models, &samples, &lang).expect("transcribe");
         println!("TRANSCRIPT: {text}");
         assert!(!text.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::resample_to_16k;
+
+    #[test]
+    fn resampling_keeps_length_and_range() {
+        let input: Vec<f32> = (0..4800).map(|i| (i as f32 / 4800.0).sin()).collect();
+        let out = resample_to_16k(&input, 48_000);
+        assert!((out.len() as i64 - 1600).abs() <= 2);
+        assert!(out.iter().all(|v| *v >= -1.0 && *v <= 1.0));
+        assert!(out.iter().any(|v| v.abs() > 0.1));
     }
 }

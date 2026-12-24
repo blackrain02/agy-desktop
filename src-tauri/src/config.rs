@@ -57,6 +57,16 @@ pub struct Config {
     pub sound_enabled: bool,
     #[serde(default = "default_voice_language")]
     pub voice_language: String,
+    #[serde(default = "default_voice_max_seconds")]
+    pub voice_max_seconds: u32,
+    #[serde(default)]
+    pub voice_input_device: Option<String>,
+    #[serde(default)]
+    pub voice_push_to_talk: bool,
+}
+
+fn default_voice_max_seconds() -> u32 {
+    120
 }
 
 fn default_voice_language() -> String {
@@ -108,6 +118,9 @@ impl Default for Config {
             session_titles: HashMap::new(),
             sound_enabled: true,
             voice_language: default_voice_language(),
+            voice_max_seconds: default_voice_max_seconds(),
+            voice_input_device: None,
+            voice_push_to_talk: false,
         }
     }
 }
@@ -183,9 +196,21 @@ impl Config {
             self.sound_enabled = v;
         }
         if let Some(v) = patch.get("voiceLanguage").and_then(Value::as_str) {
-            if v == "fa" || v == "en" {
+            if v == "fa" || v == "en" || v == "auto" {
                 self.voice_language = v.to_string();
             }
+        }
+        if let Some(v) = patch.get("voiceMaxSeconds").and_then(Value::as_u64) {
+            self.voice_max_seconds = (v as u32).clamp(10, 600);
+        }
+        if let Some(v) = patch.get("voiceInputDevice") {
+            self.voice_input_device = v
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+        }
+        if let Some(v) = patch.get("voicePushToTalk").and_then(Value::as_bool) {
+            self.voice_push_to_talk = v;
         }
     }
 }

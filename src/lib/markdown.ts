@@ -194,12 +194,44 @@ function applyBidiDirections(html: string): string {
   }
 }
 
+const renderCache = new Map<string, string>()
+const RENDER_CACHE_LIMIT = 80
+
 export function renderMarkdown(source: string, opts: RenderOptions = {}): string {
-  let text = source || ''
-  if (opts.normalize) text = normalizePersianText(text)
-  md.__copyLabel = opts.copyLabel || 'Copy'
-  md.__basePath = opts.basePath || ''
-  md.__disableHighlight = !!opts.streaming
+  const raw = source || ''
+  const normalize = !!opts.normalize
+  const copyLabel = opts.copyLabel || 'Copy'
+  const basePath = opts.basePath || ''
+  const streaming = !!opts.streaming
+  // Streaming chunks change on every frame; only cache settled renders.
+  if (!streaming) {
+    const key = `${normalize ? 1 : 0}|${basePath}|${copyLabel}|${raw}`
+    const hit = renderCache.get(key)
+    if (hit !== undefined) {
+      renderCache.delete(key)
+      renderCache.set(key, hit)
+      return hit
+    }
+    let text = raw
+    if (normalize) text = normalizePersianText(text)
+    md.__copyLabel = copyLabel
+    md.__basePath = basePath
+    md.__disableHighlight = false
+    const html = md.render(text)
+    const clean = DOMPurify.sanitize(html, { ADD_ATTR: ['target'] })
+    const out = applyBidiDirections(clean)
+    renderCache.set(key, out)
+    if (renderCache.size > RENDER_CACHE_LIMIT) {
+      const oldest = renderCache.keys().next().value
+      if (oldest !== undefined) renderCache.delete(oldest)
+    }
+    return out
+  }
+  let text = raw
+  if (normalize) text = normalizePersianText(text)
+  md.__copyLabel = copyLabel
+  md.__basePath = basePath
+  md.__disableHighlight = true
   const html = md.render(text)
   const clean = DOMPurify.sanitize(html, { ADD_ATTR: ['target'] })
   return applyBidiDirections(clean)

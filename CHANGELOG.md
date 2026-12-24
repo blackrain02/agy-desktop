@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0 — 2026-12-24
+
+Major hardening and feature release covering all planned improvements:
+
+- **ACP connection stability**: detects when `agy acp` exits/crashes, removes the dead workspace, emits connection status, automatically retries, and shows a reconnect banner in the UI; workspace init failures clean up their process.
+- **Local API security**: per-launch random API token (injected into the WebView URL) required for all `/api/*` and `/ws` requests (Bearer header or token query), plus same-origin validation; configurable via `AGY_DESKTOP_TOKEN` for development.
+- **Heavy session performance**: chat renders only the latest 40 messages with a "Show earlier messages" pager, markdown rendering cache, and lazy tool groups.
+- **Voice input upgrades**: tinylid auto language detection (`fa`/`en`/`auto`), live partial transcript + audio level meter while recording, microphone device picker, push-to-talk mode, configurable max recording duration (auto-stop), and refreshed-token persistence.
+- **Tests & CI**: Rust unit tests (session reducer, config derivation, skill frontmatter, account resolution, update versions, voice resampling + engine integration test), Vitest unit tests (Persian normalizer, bidi heuristic, session reducer), and CI now runs typecheck + tests before building Windows artifacts.
+- **Opencode-style UX**: queue messages while a session is running (auto-sent after current turn), unread indicators in the sidebar and window title, Windows balloon notifications when the app is hidden, export conversation to Markdown, system tray icon with Show/Quit menu, native app update check/download/install from GitHub Releases.
+- **agy management UI**: dedicated MCP servers / Plugins / Agents managers in Settings → agy (list, enable/disable, add/remove MCP, plugin actions) instead of only the text console; refreshed OAuth tokens are synced back to saved accounts.
+- **Distribution**: NSIS installer with start menu/desktop shortcuts and uninstaller, optional code-signing script for a real certificate, updated README/architecture docs/screenshots.
+- **Code quality**: accounts logic moved to `src-tauri/src/accounts.rs`, voice engine/live session in `voice.rs`, app updater in `update.rs`, architecture documentation added.
+
 ## v0.2.5 — 2026-12-24
 
 - **Fixed concurrent sessions stopping when switching**: switching back to a session that is already loaded/running now returns its live in-memory snapshot instead of calling ACP `session/load` again (which interrupted the active turn and reset state).

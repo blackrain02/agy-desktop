@@ -444,6 +444,27 @@ pub fn open_login_terminal(distro: &str, agy: &str) -> Result<(), String> {
     }
 }
 
+pub fn notify(title: &str, body: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let title = title.replace('\'', "''");
+        let body = body.replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(5000, '{title}', '{body}', [System.Windows.Forms.ToolTipIcon]::Info); Start-Sleep -Seconds 1; $n.Dispose()"
+        );
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &script]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, body);
+        Ok(())
+    }
+}
+
 pub fn open_url(url: &str) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("only http(s) urls are allowed".into());

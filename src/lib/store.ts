@@ -41,6 +41,18 @@ export const accountsData = ref<any | null>(null)
 export const accountsLoading = ref(false)
 export const accountsError = ref<string | null>(null)
 export const accountsActionBusy = ref<string | null>(null)
+export const agyOnline = ref(true)
+export const agyError = ref<string | null>(null)
+export const queuedCounts = ref<Record<string, number>>({})
+export const unreadSessions = ref<Record<string, boolean>>({})
+export const voiceLive = ref<{ level: number; text: string; language?: string | null; recording: boolean }>({
+  level: 0,
+  text: '',
+  language: null,
+  recording: false,
+})
+export const appUpdate = ref<any | null>(null)
+export const appUpdating = ref(false)
 
 export const activeAccountName = computed(() => accountsData.value?.active || '')
 export const activeAccountEmail = computed(() => {
@@ -100,6 +112,70 @@ export function isSessionRunning(id: string): boolean {
 
 export function clearRunningSessions() {
   runningSessions.value = {}
+}
+
+function setQueued(id: string, count: number) {
+  const next = { ...queuedCounts.value }
+  if (count > 0) next[id] = count
+  else delete next[id]
+  queuedCounts.value = next
+}
+
+export function clearUnread(id: string) {
+  if (!unreadSessions.value[id]) return
+  const next = { ...unreadSessions.value }
+  delete next[id]
+  unreadSessions.value = next
+}
+
+export function markUnread(id: string) {
+  if (!id) return
+  unreadSessions.value = { ...unreadSessions.value, [id]: true }
+}
+
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+async function scheduleReconnect() {
+  if (reconnectTimer) return
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null
+    if (agyOnline.value) return
+    await refreshStatus()
+    await refreshSessions()
+    if (!agyOnline.value) void scheduleReconnect()
+  }, 2500) as any
+}
+
+export async function reconnectAgy() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  await refreshStatus()
+  await refreshSessions()
+  await refreshModels()
+}
+
+export async function checkAppUpdate(notifyNoUpdate = false) {
+  try {
+    const res = await api.post('/api/app/update/check', {})
+    appUpdate.value = res
+    if (notifyNoUpdate && !res.updateAvailable) toast(t('upToDate'), 'success')
+  } catch (e: any) {
+    if (notifyNoUpdate) toast(e?.message || String(e), 'error')
+  }
+}
+
+export async function installAppUpdate() {
+  const upd = appUpdate.value
+  if (!upd?.assetUrl) return
+  appUpdating.value = true
+  try {
+    await api.post('/api/app/update/install', { assetUrl: upd.assetUrl })
+    toast(t('appUpdateRestarting'), 'info')
+  } catch (e: any) {
+    appUpdating.value = false
+    toast(e?.message || String(e), 'error')
+  }
 }
 
 function applyEffects(cfg: Config | null) {
@@ -202,6 +278,7 @@ export async function loadSession(sessionId: string) {
   try {
     const snap = await api.post<Snapshot>('/api/sessions/load', { cwd, sessionId })
     snapshot.value = snap
+    clearUnread(snap.sessionId)
     setSessionRunning(snap.sessionId, !!snap.running)
     if (snap.commands?.length) cachedCommands.value = snap.commands
     if (snap.model) draftModel.value = snap.model
@@ -229,6 +306,7 @@ export async function ensureSession(): Promise<string> {
       thoughtLevel: draftThought.value || undefined,
     })
     snapshot.value = snap
+    clearUnread(snap.sessionId)
     if (snap.models?.length) availableModels.value = snap.models
     if (snap.commands?.length) cachedCommands.value = snap.commands
     refreshSessions()
@@ -250,7 +328,8 @@ export async function sendPrompt(blocks: any[]) {
       snapshot.value.running = true
       snapshot.value.error = null
     }
-    await api.post(`/api/sessions/${sid}/prompt`, { blocks })
+    const res = await api.post(`/api/sessions/${sid}/prompt`, { blocks })
+    if (res?.queued) setQueued(sid, res.count || 0)
   } catch (e: any) {
     if (sid) setSessionRunning(sid, false)
     if (snapshot.value) snapshot.value.running = false
@@ -520,6 +599,8 @@ export async function deleteSession(sessionId: string, cwd: string) {
     await patchConfig({ pinnedSessions: pins, sessionTitles: titles })
     if (snapshot.value?.sessionId === sessionId) startNewDraft()
     setSessionRunning(sessionId, false)
+    setQueued(sessionId, 0)
+    clearUnread(sessionId)
     sessions.value = sessions.value.filter((s) => s.sessionId !== sessionId)
     await refreshSessions()
     toast(t('sessionDeleted'), 'success')
@@ -587,6 +668,33 @@ async function handleEvent(ev: any) {
         cachedCommands.value = ev.update.availableCommands
       }
       break
+    case 'agy/status': {
+      const st = ev.status
+      if (st === 'ready') {
+        agyOnline.value = true
+        agyError.value = null
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer)
+          reconnectTimer = null
+        }
+      } else if (st === 'offline' || st === 'error') {
+        agyOnline.value = false
+        agyError.value = ev.error || 'agy connection closed'
+        void scheduleReconnect()
+      }
+      break
+    }
+    case 'session/queued':
+      if (ev.sessionId) setQueued(ev.sessionId, Number(ev.count || 0))
+      break
+    case 'voice/live':
+      voiceLive.value = {
+        level: Number(ev.level || 0),
+        text: String(ev.text || ''),
+        language: ev.language ?? voiceLive.value.language,
+        recording: !!ev.recording,
+      }
+      break
     case 'session/user_message': {
       if (snap && ev.sessionId === snap.sessionId && ev.message) {
         if (!snap.messages.some((m) => m.id === ev.message.id)) snap.messages.push(ev.message)
@@ -607,6 +715,19 @@ async function handleEvent(ev: any) {
       }
       if (wasRunning && config.value?.soundEnabled !== false) {
         playDoneDing()
+      }
+      const isActive = snapshot.value?.sessionId === ev.sessionId
+      if (!isActive) markUnread(ev.sessionId)
+      const hidden = typeof document !== 'undefined' && (document.hidden || !document.hasFocus())
+      if (wasRunning && hidden) {
+        const session = sessions.value.find((s) => s.sessionId === ev.sessionId)
+        const title = sessionDisplayTitle(ev.sessionId, session?.title)
+        void api
+          .post('/api/notify', {
+            title: t('sessionFinishedTitle'),
+            body: t('sessionFinishedBody', { title }),
+          })
+          .catch(() => {})
       }
       refreshSessions()
       break
@@ -678,9 +799,14 @@ export async function initApp() {
   )
   await refreshStatus()
   await Promise.all([refreshSessions(), refreshModels(), loadAccounts()])
+  void checkAppUpdate(false)
 }
 
 export function disposeApp() {
   if (wsStop) wsStop()
   wsStop = null
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "agy-desktop"
-version = "0.2.5"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -24,6 +24,7 @@ uuid = { version = "1", features = ["v4"] }
 cpal = "0.18"
 tao = "0.38"
 wry = "0.58"
+tray-icon = "0.29"
 
 [build-dependencies]
 winresource = "0.1"

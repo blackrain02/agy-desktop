@@ -36,15 +36,16 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **Persian text rendering**: per-block script-ratio direction detection for messages, lists, tables, quotes and tool output; isolated inline code; per-line bidi for text code blocks and tool output so parentheses, punctuation and mixed English identifiers display correctly. Code blocks stay LTR with syntax highlighting.
 - **Rich markdown**: headings, lists, task lists (`- [ ]`), tables, blockquotes, links, highlighted code blocks with copy button, local WSL images proxied through the backend.
 - **Composer controls**: model + thinking-level picker in one floating box (models are deduplicated; thinking level is selected below), mode picker with descriptions.
-- **Sessions**: list, open with skeleton loader, fork, close, delete, pin to top, inline rename, search; background running spinner next to the session name and a completion ding (can be disabled in settings).
+- **Sessions**: list, open with skeleton loader, fork, close, delete, pin to top, inline rename, search; background running spinner next to the session name, unread badge after a background turn finishes, window-title counter, and a completion ding (can be disabled in settings). Long chats render the latest 40 messages with a "Show earlier messages" pager, and rendered markdown is cached. You can **queue messages** while a turn is running — they are sent automatically when the current turn ends. A **Windows notification** is shown when a response finishes while the app is minimized/unfocused. Conversations can be **exported as Markdown** from the header.
 - **Conversation**: streaming text and collapsible thoughts, tool call cards (collapsed by default, lazy and size-limited diffs/output, images in tool output), plan cards, error display, token usage.
 - **Permissions**: modal with allow once / allow always / reject / cancel, matching ACP permission options.
-- **Voice input (offline, built-in)**: microphone button next to Send records from your default Windows microphone (WASAPI/cpal) and transcribes fully offline using the embedded tinyasr `en-fa` model + Silero VAD. Click to start, click again to stop; the Persian/English transcript is inserted into the message box at the cursor. Voice language (`fa`/`en`) is set in **Settings → General**. Audio is processed in memory only and never written to disk or sent anywhere.
+- **Voice input (offline, built-in)**: microphone button next to Send records from your Windows microphone (WASAPI/cpal; device selectable in settings) and transcribes fully offline using the embedded tinyasr `en-fa` model + Silero VAD. While recording you get a live level meter/waveform, live partial transcript, and a timer; language can be auto-detected with the embedded `tinylid` model (`fa`/`en`/`auto`), push-to-talk mode is supported, and recording auto-stops at the configurable maximum duration. The transcript is inserted at the cursor. Audio is processed in memory only and never written to disk or sent anywhere.
 - **Input**: attachments (images and text files), drag & drop, paste images, `/` slash commands from `agy`, and an `@` menu that lists **skills** (from `.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`) plus project files. Selecting a skill inserts `/skill-name` so agy runs it; selecting a file inserts its path.
 - **Persian writing quality**: modern Persian orthography rules appended to each new session via ACP `_meta` system prompt; conservative output normalizer for Arabic letters and ezafe hamza (skips code and URLs).
-- **agy control panel** in **Settings → agy**: login status, login/logout, usage/quota, **Update agy** button (`agy update` in WSL), and a console for `mcp list`, `plugin list`, `agents`, `conversations list`, etc.
-- **Built-in account manager** (button in the sidebar footer, no extra tool needed): saved accounts with Gemini/Claude quota bars, switch account (rewrites agy token files securely and restarts workspaces), save current account, delete, refresh quota (runs `agy -p /usage` in an isolated temporary HOME per account), logout, and sign in with a new account. All stored under `~/.gemini/accounts` in WSL, compatible with existing `agy-switch` data.
-- **Antigravity logo** and Windows window icon.
+- **agy management UI** in **Settings → agy**: login status, login/logout, usage/quota, **Update agy** (`agy update` in WSL), plus dedicated tabs for **MCP servers** (list, enable/disable, remove, add stdio/http), **Plugins** (list, enable/disable, uninstall) and **Agents**, and a raw console for anything else. App updates are checked from GitHub Releases with in-app download/install (the app restarts into the new version).
+- **Built-in account manager** (button in the sidebar footer, no extra tool needed): saved accounts with Gemini/Claude quota bars, switch account (rewrites agy token files securely and restarts workspaces), save current account, delete, refresh quota (runs `agy -p /usage` in an isolated temporary HOME per account), logout, and sign in with a new account. Refreshed OAuth tokens are written back to the saved account file on quota refresh and whenever you switch away from the active account. All stored under `~/.gemini/accounts` in WSL, compatible with existing `agy-switch` data.
+- **Connection resilience**: if `agy acp` exits or crashes, the dead workspace is evicted, the UI shows a disconnect banner with a Reconnect button, and the backend retries automatically with request timeouts.
+- **Antigravity logo**, Windows window icon and **system tray icon** (Show/Quit menu, left-click restores the window).
 - All network listeners bind to `127.0.0.1` only; tokens stay managed by `agy` inside WSL.
 
 ## Usage tips
@@ -71,6 +72,10 @@ Stored at `%APPDATA%\agy-desktop\config.json` on Windows:
 | `persianRulesEnabled`, `persianRules`, `normalizePersian` | Persian writing behavior |
 | `pinnedSessions`, `sessionTitles` | local session metadata |
 | `soundEnabled` | completion ding |
+| `voiceLanguage` | `fa`, `en`, or `auto` (tinylid detection) |
+| `voiceMaxSeconds` | maximum recording length (10–600 s, auto-stop) |
+| `voiceInputDevice` | optional microphone device name (default device when empty) |
+| `voicePushToTalk` | hold mic button to record, release to stop |
 | `dangerouslySkipPermissions` | auto-approve agy permissions (dangerous) |
 
 ## Build from source
@@ -109,7 +114,13 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 # output: src-tauri/target/release/agy-desktop.exe
 ```
 
-The included GitHub Actions workflow (`.github/workflows/build-windows.yml`) builds the exe on `windows-latest` for every `v*` tag and attaches `agy-desktop.exe` and `agy-desktop-windows-x64.zip` to the GitHub Release. You can also run it manually from the Actions tab.
+The included GitHub Actions workflow (`.github/workflows/build-windows.yml`) runs typecheck, Vitest, Rust tests and clippy, builds the exe and NSIS installer on `windows-latest` for every `v*` tag, and attaches `agy-desktop.exe`, `agy-desktop-windows-x64.zip`, `agy-desktop-setup-<version>.exe` and `SHA256SUMS` to the GitHub Release. You can also run it manually from the Actions tab.
+
+### Installer & code signing
+
+- The NSIS script lives in `installer/agy-desktop.nsi` and creates Start Menu / Desktop shortcuts plus an uninstaller (`agy-desktop-setup-<version>.exe`). On WSL build it with `makensis installer/agy-desktop.nsi`.
+- SmartScreen can only stop warning for a *trusted* Authenticode certificate. A self-signed certificate does not help. To sign a build, set `AGY_SIGN_PFX` and `AGY_SIGN_PASSWORD` and run `scripts/sign-windows.ps1` on a machine with `signtool.exe`; otherwise the script skips signing cleanly.
+- App self-update uses the GitHub Releases API (`/api/app/update/check` and `/api/app/update/install`), downloads the new `agy-desktop.exe`, swaps it in place after exit and restarts.
 
 ### Development (headless backend in WSL)
 
@@ -125,21 +136,26 @@ bun run dev     # Vite on http://localhost:5173, proxies /api and /ws to :8787
 ```
 src/                 Vue 3 + TypeScript + Tailwind UI (Vite)
   components/        Sidebar, ChatView, Composer, ModelPicker, ToolCallCard,
-                     MarkdownView, SettingsModal, AccountsModal, ...
-  lib/               store (state + WebSocket events), api, markdown renderer,
-                     bidi heuristics, Persian normalizer, sound, i18n
+                     ToolGroup, MarkdownView, SettingsModal, AccountsModal, ...
+  lib/               store (state + WebSocket events), api, markdown renderer
+                     (with LRU cache), bidi heuristics, Persian normalizer,
+                     sound, i18n + unit tests (*.test.ts)
 src-tauri/           Rust backend
-  src/acp.rs         JSON-RPC client for `agy acp` (stdio)
-  src/state.rs       workspaces, sessions, prompts, permissions, CLI bridge, native account manager
+  src/acp.rs         JSON-RPC client for `agy acp` (stdio) with request timeout
+  src/state.rs       workspaces, sessions, prompt queue, permissions, CLI bridge, voice endpoints
+  src/accounts.rs    native account manager, quota refresh, token sync
   src/session.rs     ACP update reducer / session snapshots
-  src/server.rs      Axum HTTP + WebSocket API, embedded frontend assets
+  src/server.rs      Axum HTTP + WebSocket API, embedded frontend assets, token/Origin auth
   src/gui.rs         native Windows window (wry + tao) with Antigravity icon
-  src/voice.rs       embedded tinyasr model, WASAPI mic capture (cpal), resampling
-  src/wsl.rs         wsl.exe process bridge + `\\wsl.localhost` file mapping
+  src/voice.rs       embedded tinyasr + tinylid models, WASAPI capture (cpal), live partials
+  src/update.rs      GitHub Releases update check + self-update on Windows
+  src/wsl.rs         wsl.exe process bridge, notifications, `\\wsl.localhost` mapping
   src/config.rs      persisted config + default Persian rules
   vendor/tinyasr/    vendored tinyasr engine (GPL-3.0-or-later, pinned commit)
-  assets/models/     embedded en-fa.tzf.gz and silero_vad.onnx.gz
+  assets/models/     embedded en-fa.tzf.gz, silero_vad.onnx.gz, tinylid.bin.gz
 ```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a deeper walkthrough of the request flow, event stream, security model, prompt queue and voice pipeline. Run tests with `bun run test` (frontend) and `cargo test --manifest-path src-tauri/Cargo.toml` (backend); `cargo test` also includes an ignored real-WAV transcription test enabled with `VOICE_TEST_WAV=... -- --ignored`.
 
 Data flow: the UI calls the local Rust HTTP API and subscribes to `/ws`; the Rust backend spawns `wsl.exe -d <distro> -e bash ... agy acp` per project workspace, speaks ACP over stdin/stdout, reduces `session/update` notifications into snapshots, and streams events back to the UI. No external server or network port is exposed.
 
@@ -157,7 +173,7 @@ Data flow: the UI calls the local Rust HTTP API and subscribes to `/ws`; the Rus
 - The app talks only to `agy` inside your WSL distro through `wsl.exe`; no telemetry or external endpoints are added by this app.
 - OAuth tokens and `agy` credentials remain in WSL under `~/.gemini` / `~/.config`, managed by `agy` and (optionally) `agy-switch`.
 - Settings are stored locally at `%APPDATA%\agy-desktop\config.json`.
-- The local backend only listens on `127.0.0.1` with an ephemeral port in window mode.
+- The local backend only listens on `127.0.0.1` with an ephemeral port in window mode. Every `/api/*` and `/ws` request requires the per-launch random bearer token (injected into the WebView URL and stripped from the address bar) and a same-origin `Origin` when present; set `AGY_DESKTOP_TOKEN` for development/test servers.
 - Voice recordings are held in memory only for transcription and are never written to disk. Windows must allow desktop apps to access the microphone (Windows Settings → Privacy → Microphone).
 
 ## License

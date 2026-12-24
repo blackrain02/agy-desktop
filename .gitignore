@@ -6,3 +6,7 @@ src-tauri/target/
 *.WebView2/
 .DS_Store
 Thumbs.db
+/agy-desktop.exe
+/agy-desktop-windows-x64.zip
+/agy-desktop-setup-*.exe
+/SHA256SUMS*

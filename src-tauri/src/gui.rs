@@ -1,11 +1,22 @@
 #[cfg(windows)]
+#[derive(Clone, Debug)]
+enum TrayEvent {
+    Show,
+    Quit,
+}
+
+#[cfg(windows)]
 pub fn run(url: String) -> Result<(), String> {
     use tao::event::{Event, WindowEvent};
-    use tao::event_loop::{ControlFlow, EventLoop};
+    use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tao::window::WindowBuilder;
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use wry::WebViewBuilder;
 
-    let event_loop = EventLoop::new();
+    let mut builder = EventLoopBuilder::<TrayEvent>::with_user_event();
+    let event_loop = builder.build();
+    let proxy = event_loop.create_proxy();
     let mut window_builder = WindowBuilder::new()
         .with_title("agy desktop")
         .with_inner_size(tao::dpi::LogicalSize::new(1380.0, 880.0))
@@ -21,6 +32,46 @@ pub fn run(url: String) -> Result<(), String> {
         .build(&event_loop)
         .map_err(|e| e.to_string())?;
 
+    // System tray icon with Show / Quit menu. Kept alive for the lifetime of the event loop.
+    let tray = {
+        let show_item = MenuItem::with_id("show", "Show agy desktop", true, None);
+        let quit_item = MenuItem::with_id("quit", "Quit", true, None);
+        let menu = Menu::with_items(&[&show_item, &quit_item])
+            .map_err(|e| format!("tray menu error: {e}"))?;
+        let show_proxy = proxy.clone();
+        let quit_proxy = proxy.clone();
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+            if event.id.0 == "show" {
+                let _ = show_proxy.send_event(TrayEvent::Show);
+            } else if event.id.0 == "quit" {
+                let _ = quit_proxy.send_event(TrayEvent::Quit);
+            }
+        })));
+        let click_proxy = proxy.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = click_proxy.send_event(TrayEvent::Show);
+            }
+        }));
+        let icon = tray_icon::Icon::from_rgba(
+            include_bytes!("../assets/icon64.rgba").to_vec(),
+            64,
+            64,
+        )
+        .map_err(|e| format!("tray icon error: {e}"))?;
+        TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_tooltip("agy desktop")
+            .with_icon(icon)
+            .build()
+            .map_err(|e| format!("tray icon error: {e}"))?
+    };
+
     let webview = WebViewBuilder::new()
         .with_url(&url)
         .with_background_color((18, 18, 20, 255))
@@ -29,15 +80,25 @@ pub fn run(url: String) -> Result<(), String> {
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(TrayEvent::Show) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+            }
+            Event::UserEvent(TrayEvent::Quit) => {
+                *control_flow = ControlFlow::Exit;
+            }
+            _ => {}
         }
-        let _ = &webview;
-    });
+        let _ = (&webview, &tray);
+    })
 }
 
 #[cfg(not(windows))]

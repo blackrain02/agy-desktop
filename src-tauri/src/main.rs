@@ -1,11 +1,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod accounts;
 mod acp;
 mod config;
 mod gui;
 mod server;
 mod session;
 mod state;
+mod update;
 mod voice;
 mod wsl;
 
@@ -74,6 +76,7 @@ fn start_backend_and_window(port: u16) -> Result<(), String> {
         };
         rt.block_on(async move {
             let state = AppState::new();
+            let token = state.api_token.clone();
             let app = server::build_router(state);
             let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
                 Ok(l) => l,
@@ -83,7 +86,7 @@ fn start_backend_and_window(port: u16) -> Result<(), String> {
                 }
             };
             let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
-            let _ = tx.send(format!("http://{addr}"));
+            let _ = tx.send(format!("http://{addr}/?token={token}"));
             if let Err(e) = axum::serve(listener, app).await {
                 eprintln!("server error: {e}");
             }
@@ -108,12 +111,13 @@ fn run_headless(port: u16) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
         let state: Arc<AppState> = AppState::new();
+        let token = state.api_token.clone();
         let app = server::build_router(state);
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await
             .map_err(|e| format!("bind failed: {e}"))?;
         let addr = listener.local_addr().map_err(|e| e.to_string())?;
-        println!("agy-desktop backend listening on http://{addr}");
+        println!("agy-desktop backend listening on http://{addr}/?token={token}");
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }

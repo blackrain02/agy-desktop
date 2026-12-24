@@ -18,6 +18,24 @@ const atBottom = ref(true)
 const messages = computed(() => snapshot.value?.messages || [])
 const hasMessages = computed(() => messages.value.length > 0)
 
+// Heavy sessions: only mount the latest page of messages at once.
+const PAGE_SIZE = 40
+const visibleCount = ref(PAGE_SIZE)
+const hiddenCount = computed(() => Math.max(0, messages.value.length - visibleCount.value))
+const visibleMessages = computed(() => {
+  if (hiddenCount.value <= 0) return messages.value
+  return messages.value.slice(messages.value.length - visibleCount.value)
+})
+function showEarlier() {
+  const el = scroller.value
+  const prevHeight = el?.scrollHeight || 0
+  visibleCount.value += PAGE_SIZE
+  nextTick(() => {
+    if (!el) return
+    el.scrollTop = el.scrollHeight - prevHeight + el.scrollTop
+  })
+}
+
 const lastAssistant = computed(() => {
   const msgs = messages.value
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -110,6 +128,7 @@ watch(
 watch(
   () => snapshot.value?.sessionId,
   async () => {
+    visibleCount.value = PAGE_SIZE
     atBottom.value = true
     await nextTick()
     scrollToBottom()
@@ -239,8 +258,21 @@ function openFolder() {
             {{ formatTime(snapshot.updatedAt) }}
           </span>
         </div>
-        <template v-for="(msg, idx) in messages" :key="msg.id">
-          <MessageItem :message="msg" :running="running" :is-last="idx === messages.length - 1" />
+        <div v-if="hiddenCount > 0" class="mb-5 flex justify-center">
+          <button
+            type="button"
+            class="rounded-full border border-border bg-panel2/60 px-3.5 py-1.5 text-[11px] text-muted transition-colors hover:border-accent/35 hover:text-text"
+            @click="showEarlier()"
+          >
+            {{ t('showEarlierMessages', { count: hiddenCount }) }}
+          </button>
+        </div>
+        <template v-for="(msg, idx) in visibleMessages" :key="msg.id">
+          <MessageItem
+            :message="msg"
+            :running="running"
+            :is-last="!hiddenCount && idx === visibleMessages.length - 1"
+          />
         </template>
 
         <div v-if="running" class="mb-6 flex items-center gap-2.5 ps-1">

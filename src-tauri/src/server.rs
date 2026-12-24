@@ -1,7 +1,8 @@
 use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -59,6 +60,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/voice/start", post(voice_start))
         .route("/api/voice/stop", post(voice_stop))
         .route("/api/voice/cancel", post(voice_cancel))
+        .route("/api/voice/devices", get(voice_devices))
+        .route("/api/app/update/check", post(app_update_check))
+        .route("/api/app/update/install", post(app_update_install))
+        .route("/api/notify", post(notify))
         .route("/api/permissions/{id}", post(resolve_permission))
         .route("/api/cli", post(run_cli))
         .route("/api/fs/list", get(fs_list))
@@ -78,7 +83,46 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/accounts/logout", post(logout_account))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
+        .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
         .with_state(state)
+}
+
+async fn auth_middleware(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path().to_string();
+    if !path.starts_with("/api") && path != "/ws" {
+        return next.run(req).await;
+    }
+    if let Some(origin) = req.headers().get("origin").and_then(|v| v.to_str().ok()) {
+        let host = req
+            .headers()
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let ok = origin == format!("http://{host}") || origin == format!("https://{host}");
+        if !ok {
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden origin"}))).into_response();
+        }
+    }
+    let header_tok = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "));
+    let query_tok = req.uri().query().and_then(|q| {
+        q.split('&')
+            .find_map(|p| p.strip_prefix("token="))
+            .map(|v| v.to_string())
+    });
+    let token_ok = header_tok == Some(state.api_token.as_str())
+        || query_tok.as_deref() == Some(state.api_token.as_str());
+    if !token_ok {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))).into_response();
+    }
+    next.run(req).await
 }
 
 async fn get_config(State(state): State<Arc<AppState>>) -> ApiResult {
@@ -279,6 +323,31 @@ async fn voice_stop(State(state): State<Arc<AppState>>) -> ApiResult {
 async fn voice_cancel(State(state): State<Arc<AppState>>) -> ApiResult {
     let out = state.voice_cancel().await?;
     Ok(Json(out))
+}
+
+async fn voice_devices(State(state): State<Arc<AppState>>) -> ApiResult {
+    Ok(Json(state.voice_devices().await))
+}
+
+async fn app_update_check() -> ApiResult {
+    let out = crate::update::check_update().await?;
+    Ok(Json(out))
+}
+
+async fn app_update_install(Json(body): Json<Value>) -> ApiResult {
+    let url = body
+        .get("assetUrl")
+        .and_then(Value::as_str)
+        .ok_or("assetUrl is required")?;
+    let out = crate::update::install_update(url).await?;
+    Ok(Json(out))
+}
+
+async fn notify(Json(body): Json<Value>) -> ApiResult {
+    let title = body.get("title").and_then(Value::as_str).unwrap_or("agy desktop");
+    let message = body.get("body").and_then(Value::as_str).unwrap_or("");
+    crate::wsl::notify(title, message)?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn resolve_permission(

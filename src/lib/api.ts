@@ -1,7 +1,33 @@
+function readToken(): string {
+  try {
+    const params = new URLSearchParams(location.search)
+    const fromUrl = params.get('token') || ''
+    if (fromUrl) {
+      params.delete('token')
+      const qs = params.toString()
+      history.replaceState({}, '', location.pathname + (qs ? `?${qs}` : '') + location.hash)
+      try {
+        sessionStorage.setItem('agy-api-token', fromUrl)
+      } catch {
+        /* ignore */
+      }
+      return fromUrl
+    }
+    return sessionStorage.getItem('agy-api-token') || (import.meta as any).env?.VITE_API_TOKEN || ''
+  } catch {
+    return ''
+  }
+}
+
+export const apiToken = readToken()
+
 async function request<T = any>(method: string, url: string, body?: any): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (apiToken) headers['Authorization'] = `Bearer ${apiToken}`
   const res = await fetch(url, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   const text = await res.text()
@@ -38,8 +64,9 @@ export function connectEvents(onEvent: (ev: any) => void, onStatus?: (connected:
   const connect = () => {
     if (closed) return
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const tokenQuery = apiToken ? `?token=${encodeURIComponent(apiToken)}` : ''
     try {
-      ws = new WebSocket(`${proto}//${location.host}/ws`)
+      ws = new WebSocket(`${proto}//${location.host}/ws${tokenQuery}`)
     } catch {
       schedule()
       return
