@@ -380,7 +380,7 @@ const en: Record<string, string> = {
   reconnect: 'Reconnect',
   exportMarkdown: 'Export conversation as Markdown',
   showEarlierMessages: 'Show {count} earlier message(s)',
-  contextUsage: 'ctx {percent}%',
+  contextUsage: 'context {percent}%',
   contextUsageTooltip: 'Context window usage: {used} / {size} tokens ({percent}%)',
   appUpdateAvailable: 'New version {version} is available',
   appUpdateButton: 'Update app',

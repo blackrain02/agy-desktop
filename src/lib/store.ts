@@ -285,11 +285,33 @@ export async function loadSession(sessionId: string) {
     if (snap.mode) draftMode.value = snap.mode
     if (snap.thoughtLevel) draftThought.value = snap.thoughtLevel
     if (snap.models?.length) availableModels.value = snap.models
+    if (!snap.usage) void pollSessionUsage(snap.sessionId)
   } catch (e: any) {
     snapshot.value = previous
     toast(e?.message || String(e), 'error')
   } finally {
     loadingSession.value = false
+  }
+}
+
+// agy sends usage_update a bit after session/load and there is a small race window
+// where that event can arrive before the UI stores the loaded snapshot. Poll a few
+// times as a safety net so the context meter always fills in for resumed sessions.
+async function pollSessionUsage(sessionId: string) {
+  for (let i = 0; i < 10; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    if (snapshot.value?.sessionId !== sessionId) return
+    if (snapshot.value?.usage) return
+    try {
+      const live = await api.get<any>(`/api/sessions/${encodeURIComponent(sessionId)}`)
+      if (snapshot.value?.sessionId !== sessionId) return
+      if (live?.usage && snapshot.value) {
+        snapshot.value.usage = live.usage
+        return
+      }
+    } catch {
+      // session may have been closed meanwhile
+    }
   }
 }
 

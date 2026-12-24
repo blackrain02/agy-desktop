@@ -13,6 +13,7 @@ import {
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 import ChatView from './components/ChatView.vue'
+import ContextMeter from './components/ContextMeter.vue'
 import Composer from './components/Composer.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import ProjectModal from './components/ProjectModal.vue'
@@ -216,6 +217,7 @@ onBeforeUnmount(() => disposeApp())
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5">
+          <ContextMeter v-if="snapshot?.sessionId && !loadingSession" compact />
           <template v-if="snapshot?.sessionId && !loadingSession">
             <button
               type="button"

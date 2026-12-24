@@ -4,6 +4,8 @@ import { snapshot } from '../lib/store'
 import { contextUsage, formatTokens } from '../lib/context'
 import { t } from '../lib/i18n'
 
+const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
+
 const info = computed(() => contextUsage(snapshot.value?.usage))
 const clampedPercent = computed(() => Math.max(0, Math.min(100, info.value?.percent ?? 0)))
 const CIRCUMFERENCE = 2 * Math.PI * 6
@@ -29,8 +31,9 @@ const tooltip = computed(() => {
   <div
     v-if="info"
     class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[10.5px]"
-    :class="tone"
+    :class="[tone, compact ? 'px-1.5' : 'px-2.5']"
     :title="tooltip"
+    data-context-meter
     dir="ltr"
   >
     <svg width="14" height="14" viewBox="0 0 16 16" class="shrink-0 -rotate-90" aria-hidden="true">
@@ -47,6 +50,9 @@ const tooltip = computed(() => {
         :stroke-dashoffset="dashOffset"
       />
     </svg>
-    <span class="mono">{{ t('contextUsage', { percent: info.percent }) }}</span>
+    <span class="mono font-medium">{{ t('contextUsage', { percent: info.percent }) }}</span>
+    <span v-if="!compact" class="mono text-[9.5px] opacity-70">
+      {{ formatTokens(info.used) }}/{{ formatTokens(info.size) }}
+    </span>
   </div>
 </template>

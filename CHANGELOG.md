@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.2 — 2026-12-24
+
+- Context usage is now shown prominently in the chat header too and includes token counts (`context 8% · 77k/1M`) next to the ring; resumed sessions poll the backend briefly so the meter always appears even if `usage_update` raced with session loading.
+- Session list running spinner moved to the right side of each chat title so active sessions are easier to spot; unread dot follows it.
+
 ## v0.3.1 — 2026-12-24
 
 - **Context usage meter**: shows how much of the model context window is used (ring indicator + percentage, e.g. `ctx 42%`) next to the model picker in the composer, with exact used/window token counts in the tooltip and amber/red warning colors near the limit. Data comes from ACP `usage_update` (`used` / `size`).

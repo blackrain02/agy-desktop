@@ -240,16 +240,20 @@ async function removeSession(s: { sessionId: string; title?: string }) {
                     v-if="isPinned(s.sessionId)"
                     class="h-3 w-3 shrink-0 fill-current text-accent"
                   />
+                  <span
+                    class="min-w-0 flex-1 truncate text-xs font-medium"
+                    :class="unreadSessions[s.sessionId] && !isSessionRunning(s.sessionId) ? 'font-semibold text-text' : ''"
+                  >{{ titleOf(s) }}</span>
                   <LoaderCircle
                     v-if="isSessionRunning(s.sessionId)"
-                    class="spin h-3 w-3 shrink-0 text-accent"
+                    class="spin h-3.5 w-3.5 shrink-0 text-accent"
+                    :title="t('working')"
                   />
                   <span
                     v-else-if="unreadSessions[s.sessionId]"
                     class="h-2 w-2 shrink-0 rounded-full bg-accent"
                     :title="t('sessionFinishedTitle')"
                   ></span>
-                  <span class="truncate text-xs font-medium" :class="unreadSessions[s.sessionId] && !isSessionRunning(s.sessionId) ? 'font-semibold text-text' : ''">{{ titleOf(s) }}</span>
                 </div>
                 <div class="mt-0.5 truncate text-[10.5px] text-muted">
                   {{ formatTime(s.updatedAt) }}
