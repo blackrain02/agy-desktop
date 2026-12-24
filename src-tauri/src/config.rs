@@ -55,6 +55,12 @@ pub struct Config {
     pub session_titles: HashMap<String, String>,
     #[serde(default = "default_true")]
     pub sound_enabled: bool,
+    #[serde(default = "default_voice_language")]
+    pub voice_language: String,
+}
+
+fn default_voice_language() -> String {
+    "fa".into()
 }
 
 fn default_language() -> String {
@@ -101,6 +107,7 @@ impl Default for Config {
             pinned_sessions: Vec::new(),
             session_titles: HashMap::new(),
             sound_enabled: true,
+            voice_language: default_voice_language(),
         }
     }
 }
@@ -174,6 +181,11 @@ impl Config {
         }
         if let Some(v) = patch.get("soundEnabled").and_then(Value::as_bool) {
             self.sound_enabled = v;
+        }
+        if let Some(v) = patch.get("voiceLanguage").and_then(Value::as_str) {
+            if v == "fa" || v == "en" {
+                self.voice_language = v.to_string();
+            }
         }
     }
 }

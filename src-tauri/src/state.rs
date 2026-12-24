@@ -1,6 +1,7 @@
 use crate::acp::{AcpClient, Incoming};
 use crate::config::{self, Config};
 use crate::session::SessionSnapshot;
+use crate::voice;
 use crate::wsl;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -44,6 +45,8 @@ pub struct AppState {
     pub pending_permissions: Mutex<HashMap<String, PendingPermission>>,
     pub events: broadcast::Sender<Value>,
     pub status_cache: Mutex<Option<(Instant, Value)>>,
+    pub voice_models: Mutex<Option<Arc<tinyasr::Models>>>,
+    pub voice_recorder: Mutex<Option<voice::Recorder>>,
 }
 
 impl AppState {
@@ -76,6 +79,8 @@ impl AppState {
             pending_permissions: Mutex::new(HashMap::new()),
             events: tx,
             status_cache: Mutex::new(None),
+            voice_models: Mutex::new(None),
+            voice_recorder: Mutex::new(None),
         })
     }
 
@@ -1075,6 +1080,90 @@ impl AppState {
                 .cmp(b.get("name").and_then(Value::as_str).unwrap_or(""))
         });
         Ok(out)
+    }
+
+    pub async fn ensure_voice_models(&self) -> Result<Arc<tinyasr::Models>, String> {
+        {
+            let guard = self.voice_models.lock().await;
+            if let Some(models) = guard.as_ref() {
+                return Ok(models.clone());
+            }
+        }
+        let models = tokio::task::spawn_blocking(voice::load_models)
+            .await
+            .map_err(|e| e.to_string())??;
+        let mut guard = self.voice_models.lock().await;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.clone());
+        }
+        *guard = Some(models.clone());
+        Ok(models)
+    }
+
+    pub async fn voice_start(self: &Arc<Self>) -> Result<Value, String> {
+        let mut guard = self.voice_recorder.lock().await;
+        if guard.is_some() {
+            return Err("recording is already in progress".into());
+        }
+        let recorder = voice::Recorder::start()?;
+        *guard = Some(recorder);
+        drop(guard);
+        let state = self.clone();
+        tokio::spawn(async move {
+            let _ = state.ensure_voice_models().await;
+        });
+        Ok(json!({"ok": true}))
+    }
+
+    pub async fn voice_cancel(&self) -> Result<Value, String> {
+        let recorder = self.voice_recorder.lock().await.take();
+        if let Some(recorder) = recorder {
+            let _ = tokio::task::spawn_blocking(move || recorder.cancel()).await;
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    pub async fn voice_stop(self: &Arc<Self>) -> Result<Value, String> {
+        let recorder = self
+            .voice_recorder
+            .lock()
+            .await
+            .take()
+            .ok_or("not recording")?;
+        let (raw, rate) = tokio::task::spawn_blocking(move || recorder.stop())
+            .await
+            .map_err(|e| e.to_string())??;
+        let duration_ms = if rate > 0 {
+            (raw.len() as u64 * 1000 / rate as u64) as u32
+        } else {
+            0
+        };
+        let lang = {
+            let cfg = self.config.lock().await;
+            if cfg.voice_language == "en" {
+                "en".to_string()
+            } else {
+                "fa".to_string()
+            }
+        };
+        let models = self.ensure_voice_models().await?;
+        let started = Instant::now();
+        let lang_out = lang.clone();
+        let text = tokio::task::spawn_blocking(move || {
+            if rate == 0 || raw.len() < (rate as usize / 10).max(1) {
+                return Ok::<String, String>(String::new());
+            }
+            let pcm = voice::resample_to_16k(&raw, rate);
+            voice::transcribe_samples(&models, &pcm, &lang)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        Ok(json!({
+            "text": text,
+            "durationMs": duration_ms,
+            "elapsedMs": started.elapsed().as_millis() as u64,
+            "lang": lang_out,
+        }))
     }
 
     pub async fn open_path(&self, path: &str) -> Result<(), String> {

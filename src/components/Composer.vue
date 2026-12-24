@@ -10,6 +10,7 @@ import {
   CornerDownLeft,
   LoaderCircle,
   Sparkles,
+  Mic,
 } from 'lucide-vue-next'
 import type { Attachment } from '../lib/types'
 import { api } from '../lib/api'
@@ -409,6 +410,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (atTimer) clearTimeout(atTimer)
+  stopRecordTimer()
 })
 
 const canSend = computed(
@@ -419,6 +421,98 @@ const canSend = computed(
     !loadingSession.value &&
     (!!text.value.trim() || attachments.value.length > 0),
 )
+
+// ---------- Voice input (offline tinyasr transcription) ----------
+const recording = ref(false)
+const transcribing = ref(false)
+const recordSeconds = ref(0)
+const savedSelection = ref<{ start: number; end: number } | null>(null)
+let recordTimer: ReturnType<typeof setInterval> | null = null
+
+const recordingTimeLabel = computed(() => {
+  const m = Math.floor(recordSeconds.value / 60)
+  const s = recordSeconds.value % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+})
+
+function stopRecordTimer() {
+  if (recordTimer) {
+    clearInterval(recordTimer)
+    recordTimer = null
+  }
+}
+
+async function toggleMic() {
+  if (transcribing.value) return
+  if (!recording.value) {
+    const el = textarea.value
+    const start = el?.selectionStart ?? text.value.length
+    const end = el?.selectionEnd ?? text.value.length
+    savedSelection.value = { start, end }
+    try {
+      await api.post('/api/voice/start', {})
+      recording.value = true
+      recordSeconds.value = 0
+      stopRecordTimer()
+      recordTimer = setInterval(() => {
+        recordSeconds.value++
+      }, 1000)
+    } catch (e: any) {
+      toast(e?.message || String(e), 'error')
+    }
+  } else {
+    await stopMic()
+  }
+}
+
+function insertTranscript(txt: string) {
+  const sel = savedSelection.value
+  const start = Math.min(sel?.start ?? text.value.length, text.value.length)
+  const end = Math.min(sel?.end ?? text.value.length, text.value.length)
+  const before = text.value.slice(0, Math.min(start, end))
+  const after = text.value.slice(Math.max(start, end))
+  const needBefore = before.length > 0 && !/\s$/.test(before)
+  const needAfter = after.length > 0 && !/^\s/.test(after)
+  const inserted = `${needBefore ? ' ' : ''}${txt}${needAfter ? ' ' : ''}`
+  text.value = before + inserted + after
+  const pos = before.length + inserted.length
+  savedSelection.value = { start: pos, end: pos }
+  nextTick(() => {
+    adjustHeight()
+    textarea.value?.focus()
+    textarea.value?.setSelectionRange(pos, pos)
+  })
+}
+
+async function stopMic() {
+  stopRecordTimer()
+  recording.value = false
+  transcribing.value = true
+  try {
+    const res = await api.post('/api/voice/stop', {})
+    const txt = String(res?.text || '').trim()
+    if (txt) {
+      insertTranscript(txt)
+    } else {
+      toast(t('voiceNoSpeech'), 'info')
+    }
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    transcribing.value = false
+  }
+}
+
+async function cancelMic() {
+  if (!recording.value) return
+  stopRecordTimer()
+  recording.value = false
+  try {
+    await api.post('/api/voice/cancel', {})
+  } catch {
+    /* ignore */
+  }
+}
 </script>
 
 <template>
@@ -563,7 +657,40 @@ const canSend = computed(
               {{ t('inputHint') }}
             </span>
           </div>
-          <div class="flex shrink-0 items-center gap-2">
+          <div class="flex shrink-0 items-center gap-1.5">
+            <template v-if="recording">
+              <div
+                class="flex items-center gap-1.5 rounded-xl border border-danger/35 bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger"
+              >
+                <span class="h-2 w-2 animate-pulse rounded-full bg-danger"></span>
+                <span class="mono" dir="ltr">{{ recordingTimeLabel }}</span>
+                <button
+                  type="button"
+                  class="ms-0.5 rounded p-0.5 transition-colors hover:bg-danger/20"
+                  :title="t('voiceCancel')"
+                  @click="cancelMic()"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </div>
+            </template>
+            <button
+              type="button"
+              class="flex h-9 w-9 items-center justify-center rounded-xl border transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              :class="
+                recording
+                  ? 'border-danger/40 bg-danger text-white hover:bg-danger/90'
+                  : 'border-border bg-panel2/60 text-muted hover:bg-panel2 hover:text-text'
+              "
+              :disabled="transcribing"
+              :title="transcribing ? t('voiceTranscribing') : recording ? t('voiceStop') : t('voiceStart')"
+              @mousedown.prevent
+              @click="toggleMic()"
+            >
+              <LoaderCircle v-if="transcribing" class="spin h-4 w-4" />
+              <Square v-else-if="recording" class="h-3.5 w-3.5 fill-current" />
+              <Mic v-else class="h-4 w-4" />
+            </button>
             <button
               v-if="running"
               type="button"

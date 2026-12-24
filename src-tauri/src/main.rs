@@ -6,6 +6,7 @@ mod gui;
 mod server;
 mod session;
 mod state;
+mod voice;
 mod wsl;
 
 use state::AppState;

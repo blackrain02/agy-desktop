@@ -1,7 +1,8 @@
 [package]
 name = "agy-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
 publish = false
 
 [[bin]]
@@ -10,14 +11,17 @@ path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 futures-util = "0.3"
 include_dir = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tinyasr = { path = "vendor/tinyasr" }
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
+cpal = "0.18"
 tao = "0.38"
 wry = "0.58"
 
@@ -28,3 +32,6 @@ winresource = "0.1"
 opt-level = "s"
 lto = "thin"
 strip = true
+
+[profile.release.package.tinyasr]
+opt-level = 3

@@ -56,6 +56,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/sessions/{id}/close", post(close_session))
         .route("/api/sessions/{id}/delete", post(delete_session))
         .route("/api/agy/update", post(update_agy))
+        .route("/api/voice/start", post(voice_start))
+        .route("/api/voice/stop", post(voice_stop))
+        .route("/api/voice/cancel", post(voice_cancel))
         .route("/api/permissions/{id}", post(resolve_permission))
         .route("/api/cli", post(run_cli))
         .route("/api/fs/list", get(fs_list))
@@ -260,6 +263,21 @@ async fn delete_session(
 
 async fn update_agy(State(state): State<Arc<AppState>>) -> ApiResult {
     let out = state.agy_update().await?;
+    Ok(Json(out))
+}
+
+async fn voice_start(State(state): State<Arc<AppState>>) -> ApiResult {
+    let out = state.voice_start().await?;
+    Ok(Json(out))
+}
+
+async fn voice_stop(State(state): State<Arc<AppState>>) -> ApiResult {
+    let out = state.voice_stop().await?;
+    Ok(Json(out))
+}
+
+async fn voice_cancel(State(state): State<Arc<AppState>>) -> ApiResult {
+    let out = state.voice_cancel().await?;
     Ok(Json(out))
 }
 

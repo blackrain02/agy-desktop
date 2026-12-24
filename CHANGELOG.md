@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.0 — 2026-12-24
+
+- **Built-in offline Persian/English voice input**: the tinyasr engine (GPL-3.0-or-later) and the `en-fa` model (Zipformer2 int4 + Silero VAD) are compiled and embedded directly into the app — no external dictation program needed.
+- Microphone button next to Send: click to start/stop recording (or cancel), audio is captured with WASAPI (cpal) in the Rust backend, resampled to 16 kHz and transcribed fully offline on CPU; the transcript is inserted into the message box at the cursor.
+- Voice language selector (`fa` / `en`) in Settings → General.
+- Project license changed from MIT to **GPL-3.0-or-later** to comply with tinyasr and the embedded models; see `LICENSE` and `NOTICE`.
+
 ## v0.1.1 — 2026-12-24
 
 - `@` mention menu now includes project/global skills (`.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`) alongside files; selecting a skill inserts its `/skill-name` command.

@@ -18,6 +18,7 @@ export interface Config {
   pinnedSessions: string[]
   sessionTitles: Record<string, string>
   soundEnabled: boolean
+  voiceLanguage: 'fa' | 'en'
 }
 
 export interface ModelInfo {

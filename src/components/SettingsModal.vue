@@ -315,6 +315,17 @@ async function doLogout() {
                     </span>
                   </label>
                   <div class="mb-5">
+                    <label class="mb-1.5 block text-xs font-medium">{{ t('voiceLanguageLabel') }}</label>
+                    <select
+                      v-model="form.voiceLanguage"
+                      class="w-full max-w-xs rounded-lg border border-border bg-panel2 px-3 py-2 text-xs outline-none focus:border-accent/50"
+                    >
+                      <option value="fa">فارسی</option>
+                      <option value="en">English</option>
+                    </select>
+                    <p class="mt-1.5 text-[11px] leading-5 text-muted">{{ t('voiceLanguageHint') }}</p>
+                  </div>
+                  <div class="mb-5">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('wslDistroLabel') }}</label>
                     <input
                       v-model="form.wslDistro"
@@ -613,7 +624,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.1.0</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.2.0</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>
@@ -622,6 +633,7 @@ async function doLogout() {
                     <li>Vue 3 + Tailwind CSS 4 + Vite</li>
                     <li>Agent Client Protocol over stdio</li>
                     <li>WSL bridge via wsl.exe and \\wsl.localhost</li>
+                    <li>Offline speech-to-text with embedded tinyasr (en-fa) + Silero VAD</li>
                   </ul>
                 </div>
               </template>

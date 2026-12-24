@@ -2,7 +2,7 @@
 
 A Windows desktop client for the **Antigravity CLI (`agy`)** running inside **WSL**. It keeps `agy` and all its capabilities (models, tools, MCP servers, plugins, slash commands, authentication) in WSL and adds a fast native window with a clean English/Persian UI, rich markdown, session management, and account switching.
 
-Built with **Rust** (native window via `wry` + `tao`, local Axum HTTP/WebSocket backend, ACP client over stdio) and **Vue 3 + Tailwind CSS 4 + Vite** for the UI. No Electron, no Node runtime inside the app; the release is a single ~3.8 MB executable.
+Built with **Rust** (native window via `wry` + `tao`, local Axum HTTP/WebSocket backend, ACP client over stdio) and **Vue 3 + Tailwind CSS 4 + Vite** for the UI. No Electron, no Node runtime inside the app; speech-to-text runs fully offline via the embedded **tinyasr** engine and the `en-fa` model (no external dictation program required). The release is a single executable (~32 MB, model included).
 
 ## Screenshots
 
@@ -39,6 +39,7 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **Sessions**: list, open with skeleton loader, fork, close, delete, pin to top, inline rename, search; background running spinner next to the session name and a completion ding (can be disabled in settings).
 - **Conversation**: streaming text and collapsible thoughts, tool call cards (collapsed by default, lazy and size-limited diffs/output, images in tool output), plan cards, error display, token usage.
 - **Permissions**: modal with allow once / allow always / reject / cancel, matching ACP permission options.
+- **Voice input (offline, built-in)**: microphone button next to Send records from your default Windows microphone (WASAPI/cpal) and transcribes fully offline using the embedded tinyasr `en-fa` model + Silero VAD. Click to start, click again to stop; the Persian/English transcript is inserted into the message box at the cursor. Voice language (`fa`/`en`) is set in **Settings → General**. Audio is processed in memory only and never written to disk or sent anywhere.
 - **Input**: attachments (images and text files), drag & drop, paste images, `/` slash commands from `agy`, and an `@` menu that lists **skills** (from `.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`) plus project files. Selecting a skill inserts `/skill-name` so agy runs it; selecting a file inserts its path.
 - **Persian writing quality**: modern Persian orthography rules appended to each new session via ACP `_meta` system prompt; conservative output normalizer for Arabic letters and ezafe hamza (skips code and URLs).
 - **agy control panel** in **Settings → agy**: login status, login/logout, usage/quota, **Update agy** button (`agy update` in WSL), and a console for `mcp list`, `plugin list`, `agents`, `conversations list`, etc.
@@ -133,8 +134,11 @@ src-tauri/           Rust backend
   src/session.rs     ACP update reducer / session snapshots
   src/server.rs      Axum HTTP + WebSocket API, embedded frontend assets
   src/gui.rs         native Windows window (wry + tao) with Antigravity icon
+  src/voice.rs       embedded tinyasr model, WASAPI mic capture (cpal), resampling
   src/wsl.rs         wsl.exe process bridge + `\\wsl.localhost` file mapping
   src/config.rs      persisted config + default Persian rules
+  vendor/tinyasr/    vendored tinyasr engine (GPL-3.0-or-later, pinned commit)
+  assets/models/     embedded en-fa.tzf.gz and silero_vad.onnx.gz
 ```
 
 Data flow: the UI calls the local Rust HTTP API and subscribes to `/ws`; the Rust backend spawns `wsl.exe -d <distro> -e bash ... agy acp` per project workspace, speaks ACP over stdin/stdout, reduces `session/update` notifications into snapshots, and streams events back to the UI. No external server or network port is exposed.
@@ -154,7 +158,8 @@ Data flow: the UI calls the local Rust HTTP API and subscribes to `/ws`; the Rus
 - OAuth tokens and `agy` credentials remain in WSL under `~/.gemini` / `~/.config`, managed by `agy` and (optionally) `agy-switch`.
 - Settings are stored locally at `%APPDATA%\agy-desktop\config.json`.
 - The local backend only listens on `127.0.0.1` with an ephemeral port in window mode.
+- Voice recordings are held in memory only for transcription and are never written to disk. Windows must allow desktop apps to access the microphone (Windows Settings → Privacy → Microphone).
 
 ## License
 
-[MIT](LICENSE)
+[GPL-3.0-or-later](LICENSE) — because this app embeds the GPL-3.0 `tinyasr` engine and its `en-fa` model. See [NOTICE](NOTICE) for third-party attributions (tinyasr, Silero VAD, YODAS CC BY 3.0, frontend libraries, fonts and the Antigravity logo notice).
