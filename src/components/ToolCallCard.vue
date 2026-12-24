@@ -23,9 +23,8 @@ import { calcDirection } from '../lib/bidi'
 
 const props = defineProps<{ part: any; embedded?: boolean }>()
 
-// Completed tools start collapsed (old sessions can have huge diffs); running tools open automatically
-// so the user can see what is currently executing.
-const expanded = ref(props.part?.status === 'in_progress' && !props.embedded)
+// All tool cards start collapsed; the user expands the ones they want to inspect.
+const expanded = ref(false)
 
 const status = computed<string>(() => props.part?.status || 'pending')
 
@@ -51,7 +50,6 @@ watch(
   status,
   (s) => {
     if (s === 'in_progress') {
-      if (!props.embedded) expanded.value = true
       startElapsed()
     } else {
       stopElapsed()

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.5 — 2026-12-24
+
+- **Fixed concurrent sessions stopping when switching**: switching back to a session that is already loaded/running now returns its live in-memory snapshot instead of calling ACP `session/load` again (which interrupted the active turn and reset state).
+- `agy acp` is now launched with `--process-per-session` so each session runs in an isolated worker process and two sessions can work simultaneously without blocking or cancelling each other.
+- **Tool calls and tool groups are collapsed by default** (including running ones); the activity row at the bottom and header/sidebar spinners still show what is currently running. Click any tool/group to expand details.
+
 ## v0.2.4 — 2026-12-24
 
 - **Grouped tool calls**: consecutive tool calls in a message are now shown inside a single collapsible **Tool group** card with status chips (`N running / completed / failed / pending`) and a summary of tool names, instead of separate cards for each call.

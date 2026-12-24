@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { ChevronDown, LoaderCircle, CircleCheck, CircleX, Clock, Wrench } from 'lucide-vue-next'
 import { t } from '../lib/i18n'
 import ToolCallCard from './ToolCallCard.vue'
 
 const props = defineProps<{ parts: any[] }>()
 
-const expanded = ref(props.parts.some((p) => p?.status === 'in_progress'))
+// Collapsed by default; the user opens it when interested.
+const expanded = ref(false)
 
 const runningCount = computed(
   () => props.parts.filter((p) => p?.status === 'in_progress').length,
@@ -28,11 +29,6 @@ const pendingCount = computed(
         p?.status !== 'error',
     ).length,
 )
-
-// Automatically open the group when any tool in it starts running.
-watch(runningCount, (n) => {
-  if (n > 0) expanded.value = true
-})
 
 const toolNames = computed(() => {
   const names: string[] = []

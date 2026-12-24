@@ -124,7 +124,9 @@ impl AppState {
         }
 
         let agy = self.resolve_agy().await?;
-        let mut extra: Vec<String> = Vec::new();
+        // Isolate sessions in separate worker processes so concurrent sessions can run and switch
+        // without cancelling or blocking each other.
+        let mut extra: Vec<String> = vec!["--process-per-session".to_string()];
         if skip {
             extra.push("--dangerously-skip-permissions".into());
         }
@@ -297,6 +299,13 @@ impl AppState {
     }
 
     pub async fn load_session(self: &Arc<Self>, cwd: &str, session_id: &str) -> Result<SessionSnapshot, String> {
+        // If this session is already loaded (possibly still running a prompt), return its live
+        // in-memory snapshot instead of calling ACP session/load again. Calling session/load on an
+        // active session can interrupt its turn and reset its state.
+        if let Some(existing) = self.sessions.lock().await.get(session_id).cloned() {
+            let snap = existing.snapshot.lock().await.clone();
+            return Ok(snap);
+        }
         let ws = self.ensure_workspace(cwd).await?;
         let cfg = self.config.lock().await.clone();
         let handle = Arc::new(SessionHandle {
