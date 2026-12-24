@@ -18,6 +18,7 @@ import { textDir } from '../lib/bidi'
 import logoUrl from '../assets/antigravity-logo.svg'
 import MarkdownView from './MarkdownView.vue'
 import ToolCallCard from './ToolCallCard.vue'
+import ToolGroup from './ToolGroup.vue'
 
 const props = defineProps<{ message: Message; running?: boolean; isLast?: boolean }>()
 
@@ -50,9 +51,40 @@ const attachments = computed(() => {
     .filter(Boolean) as any[]
 })
 
-function isLastPart(idx: number): boolean {
-  return idx === props.message.parts.length - 1
+function isActivePart(part: any): boolean {
+  const parts = props.message.parts
+  return !!(props.running && props.isLast && parts.length > 0 && parts[parts.length - 1] === part)
 }
+
+// Consecutive tool calls are collapsed into a single ToolGroup so a turn with many
+// tools doesn't flood the conversation with separate cards.
+const segments = computed(() => {
+  const out: { kind: 'part' | 'group'; key: string; part?: any; parts?: any[] }[] = []
+  let group: any[] = []
+  const flush = () => {
+    if (group.length === 1) {
+      const p = group[0]
+      out.push({ kind: 'part', key: p.id || p.toolCallId || String(out.length), part: p })
+    } else if (group.length > 1) {
+      out.push({
+        kind: 'group',
+        key: 'group-' + (group[0].id || group[0].toolCallId || String(out.length)),
+        parts: group,
+      })
+    }
+    group = []
+  }
+  for (const part of props.message.parts || []) {
+    if (part?.type === 'tool') {
+      group.push(part)
+    } else {
+      flush()
+      out.push({ kind: 'part', key: part?.id || String(out.length), part })
+    }
+  }
+  flush()
+  return out
+})
 
 function toggleThought(id: string) {
   openThoughts.value[id] = !openThoughts.value[id]
@@ -124,55 +156,58 @@ function planEntryIcon(status: string) {
       <span class="text-[10.5px] text-muted">{{ formatTime(message.createdAt) }}</span>
     </div>
     <div class="flex flex-col gap-3 ps-1">
-      <template v-for="(part, idx) in message.parts" :key="part.id || idx">
+      <template v-for="seg in segments" :key="seg.key">
+        <!-- grouped tool calls -->
+        <ToolGroup v-if="seg.kind === 'group'" :parts="seg.parts || []" />
+
         <!-- text -->
         <MarkdownView
-          v-if="part.type === 'text'"
-          :source="part.text || ''"
+          v-else-if="seg.part.type === 'text'"
+          :source="seg.part.text || ''"
           :normalize="normalize"
-          :streaming="!!(running && isLast && isLastPart(idx))"
+          :streaming="isActivePart(seg.part)"
         />
 
         <!-- thought -->
         <div
-          v-else-if="part.type === 'thought'"
+          v-else-if="seg.part.type === 'thought'"
           class="rounded-xl border border-border/70 bg-panel2/35"
         >
           <button
             type="button"
             class="flex w-full items-center gap-2 px-3 py-2 text-start text-[11.5px] text-muted transition-colors hover:text-text"
-            @click="toggleThought(part.id)"
+            @click="toggleThought(seg.part.id)"
           >
             <Brain class="h-3.5 w-3.5 shrink-0" />
             <span class="font-medium">{{ t('thinkingLabel') }}</span>
-            <span v-if="running && isLast && isLastPart(idx)" class="dot-pulse inline-flex items-center">
+            <span v-if="isActivePart(seg.part)" class="dot-pulse inline-flex items-center">
               <span></span><span></span><span></span>
             </span>
             <span class="text-[10.5px] opacity-70">
               {{
-                running && isLast && isLastPart(idx)
+                isActivePart(seg.part)
                   ? t('thinkingRunning')
-                  : `${(part.text || '').length}`
+                  : `${(seg.part.text || '').length}`
               }}
             </span>
             <ChevronDown
               class="ms-auto h-3.5 w-3.5 transition-transform"
-              :class="openThoughts[part.id] ? 'rotate-180' : ''"
+              :class="openThoughts[seg.part.id] ? 'rotate-180' : ''"
             />
           </button>
           <div
-            v-if="openThoughts[part.id]"
+            v-if="openThoughts[seg.part.id]"
             class="border-t border-border/60 px-3 py-2.5 text-[12px] leading-7 text-muted whitespace-pre-wrap"
-            :dir="dirFor(part.text || '')"
-          >{{ part.text }}</div>
+            :dir="dirFor(seg.part.text || '')"
+          >{{ seg.part.text }}</div>
         </div>
 
-        <!-- tool -->
-        <ToolCallCard v-else-if="part.type === 'tool'" :part="part" />
+        <!-- single tool -->
+        <ToolCallCard v-else-if="seg.part.type === 'tool'" :part="seg.part" />
 
         <!-- plan -->
         <div
-          v-else-if="part.type === 'plan'"
+          v-else-if="seg.part.type === 'plan'"
           class="rounded-xl border border-border bg-panel2/45 p-3"
         >
           <div class="mb-2 flex items-center gap-2 text-xs font-semibold">
@@ -181,7 +216,7 @@ function planEntryIcon(status: string) {
           </div>
           <div class="flex flex-col gap-1.5">
             <div
-              v-for="(entry, i) in part.entries || []"
+              v-for="(entry, i) in seg.part.entries || []"
               :key="i"
               class="flex items-start gap-2 text-xs leading-6"
             >
@@ -202,12 +237,12 @@ function planEntryIcon(status: string) {
 
         <!-- error -->
         <div
-          v-else-if="part.type === 'error'"
+          v-else-if="seg.part.type === 'error'"
           class="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2.5 text-xs leading-6 text-danger"
-          :dir="dirFor(part.message || '')"
+          :dir="dirFor(seg.part.message || '')"
         >
           <CircleAlert class="mt-0.5 h-4 w-4 shrink-0" />
-          <span class="min-w-0 break-words">{{ part.message }}</span>
+          <span class="min-w-0 break-words">{{ seg.part.message }}</span>
         </div>
       </template>
     </div>

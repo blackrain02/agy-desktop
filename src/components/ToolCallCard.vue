@@ -21,11 +21,11 @@ import { api } from '../lib/api'
 import { toast } from '../lib/store'
 import { calcDirection } from '../lib/bidi'
 
-const props = defineProps<{ part: any }>()
+const props = defineProps<{ part: any; embedded?: boolean }>()
 
 // Completed tools start collapsed (old sessions can have huge diffs); running tools open automatically
 // so the user can see what is currently executing.
-const expanded = ref(props.part?.status === 'in_progress')
+const expanded = ref(props.part?.status === 'in_progress' && !props.embedded)
 
 const status = computed<string>(() => props.part?.status || 'pending')
 
@@ -51,7 +51,7 @@ watch(
   status,
   (s) => {
     if (s === 'in_progress') {
-      expanded.value = true
+      if (!props.embedded) expanded.value = true
       startElapsed()
     } else {
       stopElapsed()
@@ -283,7 +283,14 @@ async function openPath(path: string) {
 </script>
 
 <template>
-  <div class="overflow-hidden rounded-xl border border-border bg-panel2/45">
+  <div
+    class="overflow-hidden"
+    :class="
+      embedded
+        ? 'rounded-lg border border-border/60 bg-panel2/25'
+        : 'rounded-xl border border-border bg-panel2/45'
+    "
+  >
     <button
       type="button"
       class="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-panel2/70"

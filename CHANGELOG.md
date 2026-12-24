@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.4 — 2026-12-24
+
+- **Grouped tool calls**: consecutive tool calls in a message are now shown inside a single collapsible **Tool group** card with status chips (`N running / completed / failed / pending`) and a summary of tool names, instead of separate cards for each call.
+- Groups auto-open while a tool is running; nested tool rows stay compact (spinner + elapsed + summary) and expand individually on click.
+- Completed groups stay collapsed when loading old sessions; expanded live groups remain open to show results.
+
 ## v0.2.3 — 2026-12-24
 
 - **Live activity visibility for long-running / background work**:
