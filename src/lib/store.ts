@@ -1,0 +1,673 @@
+import { computed, ref } from 'vue'
+import { api, connectEvents } from './api'
+import type { Config, ModelInfo, Permission, SessionItem, Snapshot, StatusInfo } from './types'
+import { addErrorPart, applyConfigEvent, applyUpdate } from './reducer'
+import { lang, t, isRtl } from './i18n'
+import { playDoneDing, primeAudio } from './sound'
+
+const FALLBACK_MODELS: ModelInfo[] = [
+  { modelId: 'gemini-helium-high', name: 'Gemini Helium (High)' },
+  { modelId: 'gemini-helium-xhigh', name: 'Gemini Helium (XHigh)' },
+  { modelId: 'gemini-helium-medium', name: 'Gemini Helium (Medium)' },
+  { modelId: 'gemini-helium-low', name: 'Gemini Helium (Low)' },
+  { modelId: 'gemini-4-hydrogen-high', name: 'Gemini Hydrogen (High)' },
+  { modelId: 'gemini-4-hydrogen-xhigh', name: 'Gemini Hydrogen (XHigh)' },
+  { modelId: 'gemini-4-hydrogen-medium', name: 'Gemini Hydrogen (Medium)' },
+  { modelId: 'gemini-4-hydrogen-low', name: 'Gemini Hydrogen (Low)' },
+]
+
+export const config = ref<Config | null>(null)
+export const status = ref<StatusInfo | null>(null)
+export const snapshot = ref<Snapshot | null>(null)
+export const sessions = ref<SessionItem[]>([])
+export const sessionsError = ref<string | null>(null)
+export const permissions = ref<Permission[]>([])
+export const availableModels = ref<ModelInfo[]>(FALLBACK_MODELS)
+export const modelsError = ref<string | null>(null)
+export const draftModel = ref<string | null>(FALLBACK_MODELS[0].modelId)
+export const draftMode = ref<string>('default')
+export const draftThought = ref<string>('high')
+export const creating = ref(false)
+export const loadingSession = ref(false)
+export const sessionsLoading = ref(false)
+export const modelsLoading = ref(false)
+export const wsConnected = ref(false)
+export const focusTick = ref(0)
+export const settingsOpen = ref(false)
+export const projectModalOpen = ref(false)
+export const loginBusy = ref(false)
+export const accountsOpen = ref(false)
+export const accountsData = ref<any | null>(null)
+export const accountsLoading = ref(false)
+export const accountsError = ref<string | null>(null)
+export const accountsActionBusy = ref<string | null>(null)
+
+export const activeAccountName = computed(() => accountsData.value?.active || '')
+export const activeAccountEmail = computed(() => {
+  const data = accountsData.value
+  if (!data?.active) return ''
+  const found = (data.accounts || []).find((a: any) => a.name === data.active)
+  return found?.email || data.active
+})
+
+export interface Toast {
+  id: number
+  type: 'info' | 'error' | 'success'
+  message: string
+}
+export const toasts = ref<Toast[]>([])
+let toastSeq = 1
+
+export function toast(message: string, type: Toast['type'] = 'info') {
+  const id = toastSeq++
+  toasts.value.push({ id, type, message })
+  setTimeout(() => {
+    toasts.value = toasts.value.filter((x) => x.id !== id)
+  }, 4200)
+}
+
+export const activeProject = computed(() => {
+  const cfg = config.value
+  if (!cfg) return ''
+  return cfg.activeProject || cfg.projects[0] || ''
+})
+
+export const sortedSessions = computed(() =>
+  [...sessions.value].sort((a, b) => {
+    const ta = a.updatedAt ? new Date(a.updatedAt).getTime() : 0
+    const tb = b.updatedAt ? new Date(b.updatedAt).getTime() : 0
+    return tb - ta
+  }),
+)
+
+export const running = computed(() => snapshot.value?.running ?? false)
+
+export const runningSessions = ref<Record<string, boolean>>({})
+
+export function setSessionRunning(id: string, on: boolean) {
+  if (!id) return
+  const next = { ...runningSessions.value }
+  if (on) next[id] = true
+  else delete next[id]
+  runningSessions.value = next
+}
+
+export function isSessionRunning(id: string): boolean {
+  return !!runningSessions.value[id]
+}
+
+export function clearRunningSessions() {
+  runningSessions.value = {}
+}
+
+function applyEffects(cfg: Config | null) {
+  if (!cfg) return
+  lang.value = cfg.language === 'en' ? 'en' : 'fa'
+  const root = document.documentElement
+  root.lang = lang.value
+  root.dir = isRtl.value ? 'rtl' : 'ltr'
+  root.dataset.theme = cfg.theme === 'light' ? 'light' : 'dark'
+  root.classList.toggle('dark', cfg.theme !== 'light')
+  root.style.setProperty('--app-font-size', `${cfg.fontSize || 15}px`)
+}
+
+export function syncDraftFromConfig() {
+  const cfg = config.value
+  if (!cfg) return
+  if (!snapshot.value) {
+    draftModel.value = cfg.defaultModel || availableModels.value[0]?.modelId || FALLBACK_MODELS[0].modelId
+    draftMode.value = cfg.defaultMode || 'default'
+    draftThought.value = cfg.defaultThoughtLevel || 'high'
+  }
+}
+
+export async function refreshStatus() {
+  try {
+    const prev = status.value?.loggedIn
+    const st = await api.get<StatusInfo>('/api/status')
+    status.value = st
+    if (st.loggedIn && prev === false) {
+      await Promise.all([refreshModels(), refreshSessions()])
+    }
+  } catch (e: any) {
+    status.value = {
+      loggedIn: false,
+      version: '',
+      agyPath: null,
+      agyFound: false,
+      error: e?.message || String(e),
+      distro: '',
+      home: '',
+      platform: '',
+    }
+  }
+}
+
+export async function refreshModels() {
+  const cwd = activeProject.value
+  if (!cwd) return
+  modelsLoading.value = true
+  try {
+    const res = await api.get(`/api/models?cwd=${encodeURIComponent(cwd)}`)
+    if (res.error) {
+      modelsError.value = res.error
+      if (!availableModels.value.length) availableModels.value = FALLBACK_MODELS
+    } else {
+      modelsError.value = null
+      if (Array.isArray(res.models) && res.models.length) {
+        availableModels.value = res.models
+      }
+    }
+  } catch (e: any) {
+    modelsError.value = e?.message || String(e)
+    availableModels.value = FALLBACK_MODELS
+  } finally {
+    modelsLoading.value = false
+  }
+  syncDraftFromConfig()
+}
+
+export async function refreshSessions() {
+  const cwd = activeProject.value
+  if (!cwd) return
+  sessionsError.value = null
+  sessionsLoading.value = true
+  try {
+    const res = await api.get(`/api/sessions?cwd=${encodeURIComponent(cwd)}`)
+    sessions.value = Array.isArray(res.sessions) ? res.sessions : []
+  } catch (e: any) {
+    sessionsError.value = e?.message || String(e)
+    sessions.value = []
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+export function startNewDraft() {
+  snapshot.value = null
+  permissions.value = []
+  syncDraftFromConfig()
+  focusTick.value++
+}
+
+export async function loadSession(sessionId: string) {
+  const cwd = activeProject.value
+  if (!cwd) return
+  const previous = snapshot.value
+  loadingSession.value = true
+  permissions.value = []
+  snapshot.value = null
+  try {
+    const snap = await api.post<Snapshot>('/api/sessions/load', { cwd, sessionId })
+    snapshot.value = snap
+    setSessionRunning(snap.sessionId, !!snap.running)
+    if (snap.model) draftModel.value = snap.model
+    if (snap.mode) draftMode.value = snap.mode
+    if (snap.thoughtLevel) draftThought.value = snap.thoughtLevel
+    if (snap.models?.length) availableModels.value = snap.models
+  } catch (e: any) {
+    snapshot.value = previous
+    toast(e?.message || String(e), 'error')
+  } finally {
+    loadingSession.value = false
+  }
+}
+
+export async function ensureSession(): Promise<string> {
+  if (snapshot.value?.sessionId) return snapshot.value.sessionId
+  const cwd = activeProject.value
+  if (!cwd) throw new Error('No project selected')
+  creating.value = true
+  try {
+    const snap = await api.post<Snapshot>('/api/sessions/new', {
+      cwd,
+      model: draftModel.value || undefined,
+      mode: draftMode.value || undefined,
+      thoughtLevel: draftThought.value || undefined,
+    })
+    snapshot.value = snap
+    if (snap.models?.length) availableModels.value = snap.models
+    refreshSessions()
+    return snap.sessionId
+  } finally {
+    creating.value = false
+  }
+}
+
+export async function sendPrompt(blocks: any[]) {
+  if (!blocks.length) return
+  if (creating.value || loadingSession.value) return
+  primeAudio()
+  let sid = ''
+  try {
+    sid = await ensureSession()
+    setSessionRunning(sid, true)
+    if (snapshot.value && snapshot.value.sessionId === sid) {
+      snapshot.value.running = true
+      snapshot.value.error = null
+    }
+    await api.post(`/api/sessions/${sid}/prompt`, { blocks })
+  } catch (e: any) {
+    if (sid) setSessionRunning(sid, false)
+    if (snapshot.value) snapshot.value.running = false
+    toast(e?.message || String(e), 'error')
+    throw e
+  }
+}
+
+export async function quickSend(text: string) {
+  try {
+    await sendPrompt([{ type: 'text', text }])
+  } catch {
+    /* toast already shown */
+  }
+}
+
+export async function stopPrompt() {
+  const snap = snapshot.value
+  if (!snap?.sessionId) return
+  try {
+    await api.post(`/api/sessions/${snap.sessionId}/cancel`, {})
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
+}
+
+export async function setModel(value: string) {
+  draftModel.value = value
+  const snap = snapshot.value
+  if (snap?.sessionId) {
+    try {
+      const out = await api.post(`/api/sessions/${snap.sessionId}/config`, { kind: 'model', value })
+      applyConfigEvent(snap, out)
+      const full = snapshot.value
+      if (full && full.sessionId === snap.sessionId) applyConfigEvent(full, out)
+    } catch (e: any) {
+      toast(e?.message || String(e), 'error')
+    }
+  }
+  await patchConfig({ defaultModel: value })
+}
+
+export async function setMode(value: string) {
+  draftMode.value = value
+  const snap = snapshot.value
+  if (snap?.sessionId) {
+    try {
+      const out = await api.post(`/api/sessions/${snap.sessionId}/config`, { kind: 'mode', value })
+      applyConfigEvent(snap, out)
+    } catch (e: any) {
+      toast(e?.message || String(e), 'error')
+    }
+  }
+  await patchConfig({ defaultMode: value })
+}
+
+export async function setThought(value: string) {
+  draftThought.value = value
+  const snap = snapshot.value
+  if (snap?.sessionId) {
+    try {
+      const out = await api.post(`/api/sessions/${snap.sessionId}/config`, { kind: 'thought', value })
+      applyConfigEvent(snap, out)
+    } catch (e: any) {
+      toast(e?.message || String(e), 'error')
+    }
+  }
+  await patchConfig({ defaultThoughtLevel: value })
+}
+
+export async function patchConfig(patch: Partial<Config> | Record<string, any>): Promise<Config | null> {
+  try {
+    const cfg = await api.patch<Config>('/api/config', patch)
+    config.value = cfg
+    applyEffects(cfg)
+    if ('language' in patch) {
+      // keep current snapshot intact
+    }
+    return cfg
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+    return null
+  }
+}
+
+export async function selectProject(path: string) {
+  await patchConfig({ activeProject: path })
+  startNewDraft()
+  sessions.value = []
+  refreshSessions()
+  refreshModels()
+}
+
+export async function addProject(path: string) {
+  const cfg = config.value
+  if (!cfg) return
+  const projects = cfg.projects.includes(path) ? cfg.projects : [...cfg.projects, path]
+  await patchConfig({ projects, activeProject: path })
+  startNewDraft()
+  await refreshSessions()
+  await refreshModels()
+}
+
+export async function removeProject(path: string) {
+  const cfg = config.value
+  if (!cfg) return
+  const projects = cfg.projects.filter((p) => p !== path)
+  const active = cfg.activeProject === path ? projects[0] || null : cfg.activeProject
+  await patchConfig({ projects, activeProject: active })
+  if (cfg.activeProject === path) {
+    startNewDraft()
+    refreshSessions()
+    refreshModels()
+  }
+}
+
+export async function forkCurrent() {
+  const snap = snapshot.value
+  if (!snap?.sessionId) return
+  try {
+    const next = await api.post<Snapshot>(`/api/sessions/${snap.sessionId}/fork`, {})
+    snapshot.value = next
+    toast(t('fork'), 'success')
+    refreshSessions()
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
+}
+
+export async function closeCurrent() {
+  const snap = snapshot.value
+  if (!snap?.sessionId) return
+  try {
+    await api.post(`/api/sessions/${snap.sessionId}/close`, {})
+    startNewDraft()
+    refreshSessions()
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
+}
+
+export async function respondPermission(id: string, optionId: string | null) {
+  try {
+    await api.post(`/api/permissions/${id}`, { optionId })
+    permissions.value = permissions.value.filter((p) => p.id !== id)
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
+}
+
+export async function loadAccounts() {
+  accountsLoading.value = true
+  try {
+    const data = await api.get('/api/accounts')
+    accountsData.value = data
+    accountsError.value = data?.error || null
+  } catch (e: any) {
+    accountsError.value = e?.message || String(e)
+  } finally {
+    accountsLoading.value = false
+  }
+}
+
+export async function switchAccount(name: string) {
+  accountsActionBusy.value = `switch:${name}`
+  try {
+    await api.post('/api/accounts/switch', { name })
+    await loadAccounts()
+    toast(t('accountSwitched', { name }), 'success')
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    accountsActionBusy.value = null
+  }
+}
+
+export async function saveCurrentAccount(name?: string) {
+  accountsActionBusy.value = 'save'
+  try {
+    await api.post('/api/accounts/save', { name: name || '' })
+    await loadAccounts()
+    toast(t('accountSaved'), 'success')
+    return true
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+    return false
+  } finally {
+    accountsActionBusy.value = null
+  }
+}
+
+export async function deleteSavedAccount(name: string) {
+  if (!confirm(t('deleteAccountConfirm', { name }))) return
+  accountsActionBusy.value = `delete:${name}`
+  try {
+    await api.post('/api/accounts/delete', { name })
+    await loadAccounts()
+    toast(t('accountDeleted'), 'success')
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    accountsActionBusy.value = null
+  }
+}
+
+export async function refreshQuota() {
+  accountsActionBusy.value = 'refresh'
+  try {
+    await api.post('/api/accounts/refresh', {})
+    await loadAccounts()
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    accountsActionBusy.value = null
+  }
+}
+
+export async function signInNewAccount() {
+  if (!confirm(t('signInNewAccountConfirm'))) return
+  accountsActionBusy.value = 'login'
+  try {
+    await api.post('/api/accounts/logout', {})
+    await loadAccounts()
+    await refreshStatus()
+    await openLogin()
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    accountsActionBusy.value = null
+  }
+}
+
+export function sessionDisplayTitle(sessionId: string, originalTitle?: string | null): string {
+  const custom = config.value?.sessionTitles?.[sessionId]
+  if (custom) return custom
+  return originalTitle || t('untitled')
+}
+
+export async function togglePinSession(sessionId: string) {
+  const current = config.value?.pinnedSessions || []
+  const next = current.includes(sessionId)
+    ? current.filter((id) => id !== sessionId)
+    : [...current, sessionId]
+  await patchConfig({ pinnedSessions: next })
+}
+
+export async function renameSession(sessionId: string, title: string) {
+  const map = { ...(config.value?.sessionTitles || {}) }
+  const clean = title.trim()
+  if (clean) map[sessionId] = clean
+  else delete map[sessionId]
+  const res = await patchConfig({ sessionTitles: map })
+  if (res && snapshot.value?.sessionId === sessionId && clean) {
+    snapshot.value.title = clean
+  }
+  if (res) toast(t('sessionRenamed'), 'success')
+}
+
+export async function deleteSession(sessionId: string, cwd: string) {
+  try {
+    await api.post(`/api/sessions/${encodeURIComponent(sessionId)}/delete`, { cwd })
+    const pins = (config.value?.pinnedSessions || []).filter((id) => id !== sessionId)
+    const titles = { ...(config.value?.sessionTitles || {}) }
+    delete titles[sessionId]
+    await patchConfig({ pinnedSessions: pins, sessionTitles: titles })
+    if (snapshot.value?.sessionId === sessionId) startNewDraft()
+    setSessionRunning(sessionId, false)
+    sessions.value = sessions.value.filter((s) => s.sessionId !== sessionId)
+    await refreshSessions()
+    toast(t('sessionDeleted'), 'success')
+    return true
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+    return false
+  }
+}
+
+export async function openLogin() {
+  loginBusy.value = true
+  try {
+    await api.post('/api/login/open', {})
+    toast(t('loginWorking'))
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    setTimeout(() => (loginBusy.value = false), 1500)
+  }
+}
+
+export async function logout() {
+  if (!confirm(t('logoutConfirm'))) return
+  try {
+    await api.post('/api/logout', {})
+    await refreshStatus()
+    toast(t('notLoggedIn'))
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
+}
+
+export async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+let wsStop: (() => void) | null = null
+
+async function handleEvent(ev: any) {
+  const snap = snapshot.value
+  switch (ev.type) {
+    case 'session/update':
+      if (snap && ev.sessionId === snap.sessionId) applyUpdate(snap, ev.update)
+      break
+    case 'session/user_message': {
+      if (snap && ev.sessionId === snap.sessionId && ev.message) {
+        if (!snap.messages.some((m) => m.id === ev.message.id)) snap.messages.push(ev.message)
+      }
+      break
+    }
+    case 'session/running':
+      setSessionRunning(ev.sessionId, !!ev.running)
+      if (snap && ev.sessionId === snap.sessionId) snap.running = !!ev.running
+      break
+    case 'session/prompt_done': {
+      const wasRunning = isSessionRunning(ev.sessionId) || !!(snap && ev.sessionId === snap.sessionId && snap.running)
+      setSessionRunning(ev.sessionId, false)
+      if (snap && ev.sessionId === snap.sessionId) {
+        snap.running = false
+        snap.stopReason = ev.stopReason ?? null
+        if (ev.error) addErrorPart(snap, ev.error)
+      }
+      if (wasRunning && config.value?.soundEnabled !== false) {
+        playDoneDing()
+      }
+      refreshSessions()
+      break
+    }
+    case 'session/config':
+      if (snap && ev.sessionId === snap.sessionId) applyConfigEvent(snap, ev)
+      break
+    case 'sessions/changed':
+      if (ev.cwd === activeProject.value) refreshSessions()
+      break
+    case 'permission/request':
+      if (ev.permission && !permissions.value.some((p) => p.id === ev.permission.id)) {
+        permissions.value.push(ev.permission)
+      }
+      break
+    case 'permission/resolved':
+      permissions.value = permissions.value.filter((p) => p.id !== ev.id)
+      break
+    case 'config/changed':
+      if (ev.config) {
+        config.value = ev.config as Config
+        applyEffects(config.value)
+      }
+      loadAccounts()
+      break
+    case 'accounts/changed':
+      void loadAccounts()
+      if (ev.reset) {
+        clearRunningSessions()
+        startNewDraft()
+        refreshStatus()
+        refreshSessions()
+        refreshModels()
+      }
+      break
+    case 'lagged':
+      if (snap?.sessionId) {
+        try {
+          const fresh = await api.get<Snapshot>(`/api/sessions/${snap.sessionId}`)
+          snapshot.value = fresh
+        } catch {
+          /* ignore */
+        }
+      }
+      refreshSessions()
+      break
+    default:
+      break
+  }
+}
+
+export async function initApp() {
+  try {
+    const cfg = await api.get<Config>('/api/config')
+    config.value = cfg
+    applyEffects(cfg)
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+    return
+  }
+  syncDraftFromConfig()
+  wsStop = connectEvents(
+    (ev) => {
+      void handleEvent(ev)
+    },
+    (connected) => {
+      wsConnected.value = connected
+    },
+  )
+  await refreshStatus()
+  await Promise.all([refreshSessions(), refreshModels(), loadAccounts()])
+}
+
+export function disposeApp() {
+  if (wsStop) wsStop()
+  wsStop = null
+}

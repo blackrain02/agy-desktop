@@ -1,0 +1,519 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  Paperclip,
+  Send,
+  Square,
+  FileText,
+  X,
+  AtSign,
+  CornerDownLeft,
+  LoaderCircle,
+} from 'lucide-vue-next'
+import type { Attachment } from '../lib/types'
+import { api } from '../lib/api'
+import { uid } from '../lib/reducer'
+import {
+  activeProject,
+  creating,
+  focusTick,
+  loadingSession,
+  running,
+  sendPrompt,
+  snapshot,
+  stopPrompt,
+  toast,
+} from '../lib/store'
+import { t } from '../lib/i18n'
+import ModelPicker from './ModelPicker.vue'
+
+const text = ref('')
+const textarea = ref<HTMLTextAreaElement | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
+const attachments = ref<Attachment[]>([])
+const dragging = ref(false)
+const composing = ref(false)
+const sending = ref(false)
+
+const slashOpen = ref(false)
+const slashQuery = ref('')
+const slashIndex = ref(0)
+
+const atOpen = ref(false)
+const atQuery = ref('')
+const atStart = ref(0)
+const atCursor = ref(0)
+const atIndex = ref(0)
+const atFiles = ref<string[]>([])
+let atTimer: ReturnType<typeof setTimeout> | null = null
+let atSeq = 0
+
+const commands = computed(() => snapshot.value?.commands || [])
+
+const filteredCommands = computed(() => {
+  const q = slashQuery.value.toLowerCase()
+  return commands.value
+    .filter(
+      (c) =>
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        (c.description || '').toLowerCase().includes(q),
+    )
+    .slice(0, 12)
+})
+
+const filteredFiles = computed(() => atFiles.value.slice(0, 8))
+
+function adjustHeight() {
+  const el = textarea.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, 200) + 'px'
+}
+
+watch(text, () => nextTick(adjustHeight))
+
+watch(focusTick, async () => {
+  await nextTick()
+  textarea.value?.focus()
+})
+
+watch(slashOpen, (v) => {
+  if (v) atOpen.value = false
+})
+
+function detectSlash() {
+  const m = text.value.match(/^\/(\S*)$/)
+  if (m) {
+    slashOpen.value = true
+    slashQuery.value = m[1] || ''
+    slashIndex.value = Math.min(slashIndex.value, Math.max(0, filteredCommands.value.length - 1))
+    atOpen.value = false
+  } else {
+    slashOpen.value = false
+  }
+}
+
+function detectAt() {
+  if (slashOpen.value) {
+    atOpen.value = false
+    return
+  }
+  const el = textarea.value
+  if (!el) return
+  const pos = el.selectionStart ?? text.value.length
+  const before = text.value.slice(0, pos)
+  const m = before.match(/(?:^|\s)@([^\s@]*)$/)
+  if (!m) {
+    atOpen.value = false
+    return
+  }
+  const query = m[1] || ''
+  atStart.value = pos - query.length - 1
+  atCursor.value = pos
+  atQuery.value = query
+  atOpen.value = true
+  atIndex.value = 0
+  if (atTimer) clearTimeout(atTimer)
+  const seq = ++atSeq
+  atTimer = setTimeout(async () => {
+    const cwd = activeProject.value
+    if (!cwd) return
+    try {
+      const res = await api.get(
+        `/api/files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`,
+      )
+      if (seq === atSeq) atFiles.value = Array.isArray(res.files) ? res.files : []
+    } catch {
+      if (seq === atSeq) atFiles.value = []
+    }
+  }, 130)
+}
+
+function onInput() {
+  detectSlash()
+  if (!slashOpen.value) detectAt()
+  else atOpen.value = false
+  nextTick(adjustHeight)
+}
+
+function chooseCommand(name: string) {
+  text.value = `/${name} `
+  slashOpen.value = false
+  atOpen.value = false
+  nextTick(() => {
+    adjustHeight()
+    textarea.value?.focus()
+  })
+}
+
+function chooseFile(path: string) {
+  const before = text.value.slice(0, atStart.value)
+  const after = text.value.slice(atCursor.value)
+  const insert = `${path} `
+  text.value = before + insert + after
+  atOpen.value = false
+  nextTick(() => {
+    adjustHeight()
+    const pos = before.length + insert.length
+    textarea.value?.focus()
+    textarea.value?.setSelectionRange(pos, pos)
+  })
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing || composing.value) return
+  if (slashOpen.value) {
+    const n = filteredCommands.value.length
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (n) slashIndex.value = (slashIndex.value + 1) % n
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (n) slashIndex.value = (slashIndex.value - 1 + n) % n
+      return
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && n) {
+      e.preventDefault()
+      chooseCommand(filteredCommands.value[slashIndex.value].name)
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      slashOpen.value = false
+      return
+    }
+  }
+  if (atOpen.value) {
+    const n = filteredFiles.value.length
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (n) atIndex.value = (atIndex.value + 1) % n
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (n) atIndex.value = (atIndex.value - 1 + n) % n
+      return
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && n) {
+      e.preventDefault()
+      chooseFile(filteredFiles.value[atIndex.value])
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      atOpen.value = false
+      return
+    }
+  }
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    void submit()
+  }
+}
+
+function readDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result || ''))
+    r.onerror = () => reject(r.error)
+    r.readAsDataURL(file)
+  })
+}
+
+async function addFiles(files: FileList | File[] | null | undefined) {
+  if (!files) return
+  for (const file of Array.from(files)) {
+    if (file.type.startsWith('image/')) {
+      if (file.size > 8 * 1024 * 1024) {
+        toast(t('attachmentTooLarge', { name: file.name }), 'error')
+        continue
+      }
+      try {
+        const dataUrl = await readDataUrl(file)
+        const comma = dataUrl.indexOf(',')
+        const data = comma >= 0 ? dataUrl.slice(comma + 1) : ''
+        attachments.value.push({
+          id: uid(),
+          name: file.name,
+          kind: 'image',
+          preview: dataUrl,
+          block: { type: 'image', data, mimeType: file.type || 'image/png' },
+        })
+      } catch (e: any) {
+        toast(e?.message || String(e), 'error')
+      }
+    } else {
+      if (file.size > 512 * 1024) {
+        toast(t('attachmentTooLarge', { name: file.name }), 'error')
+        continue
+      }
+      try {
+        const content = await file.text()
+        attachments.value.push({
+          id: uid(),
+          name: file.name,
+          kind: 'text',
+          block: {
+            type: 'resource',
+            resource: {
+              uri: `file:///${file.name}`,
+              mimeType: file.type || 'text/plain',
+              text: content,
+            },
+          },
+        })
+      } catch (e: any) {
+        toast(e?.message || String(e), 'error')
+      }
+    }
+  }
+}
+
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  void addFiles(input.files)
+  input.value = ''
+}
+
+function onPaste(e: ClipboardEvent) {
+  const files = e.clipboardData?.files
+  if (files && files.length) {
+    e.preventDefault()
+    void addFiles(files)
+  }
+}
+
+function onDrop(e: DragEvent) {
+  dragging.value = false
+  void addFiles(e.dataTransfer?.files)
+}
+
+function removeAttachment(id: string) {
+  attachments.value = attachments.value.filter((a) => a.id !== id)
+}
+
+async function submit() {
+  if (running.value || creating.value || sending.value) return
+  const content = text.value.trim()
+  const blocks: any[] = []
+  if (content) blocks.push({ type: 'text', text: content })
+  for (const a of attachments.value) blocks.push(a.block)
+  if (!blocks.length) return
+  sending.value = true
+  try {
+    await sendPrompt(blocks)
+    text.value = ''
+    attachments.value = []
+    slashOpen.value = false
+    atOpen.value = false
+    await nextTick()
+    adjustHeight()
+  } catch {
+    /* toast handled in store */
+  } finally {
+    sending.value = false
+  }
+}
+
+function onCompositionStart() {
+  composing.value = true
+}
+function onCompositionEnd() {
+  composing.value = false
+  onInput()
+}
+
+onMounted(() => {
+  adjustHeight()
+  textarea.value?.focus()
+})
+
+onBeforeUnmount(() => {
+  if (atTimer) clearTimeout(atTimer)
+})
+
+const canSend = computed(
+  () =>
+    !running.value &&
+    !creating.value &&
+    !sending.value &&
+    !loadingSession.value &&
+    (!!text.value.trim() || attachments.value.length > 0),
+)
+</script>
+
+<template>
+  <div class="relative z-30 border-t border-border/70 bg-bg/70 px-4 pb-4 pt-3 backdrop-blur">
+    <div class="relative mx-auto w-full max-w-[840px]">
+      <!-- slash commands -->
+      <Transition name="fade">
+        <div
+          v-if="slashOpen"
+          class="absolute bottom-full start-0 end-0 z-30 mb-2 overflow-hidden rounded-xl border border-border bg-panel shadow-[var(--shadow)]"
+        >
+          <div class="flex items-center gap-1.5 border-b border-border/70 px-3 py-2 text-[10.5px] font-medium text-muted">
+            <span class="mono text-accent">/</span>
+            {{ t('commands') }}
+          </div>
+          <div class="max-h-64 overflow-y-auto p-1.5">
+            <div v-if="filteredCommands.length === 0" class="px-3 py-3 text-center text-xs text-muted">
+              {{ t('noCommands') }}
+            </div>
+            <button
+              v-for="(cmd, idx) in filteredCommands"
+              :key="cmd.name"
+              type="button"
+              class="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-panel2"
+              :class="idx === slashIndex ? 'bg-accent-soft' : ''"
+              @mouseenter="slashIndex = idx"
+              @mousedown.prevent="chooseCommand(cmd.name)"
+            >
+              <span class="mono shrink-0 text-xs font-semibold text-accent" dir="ltr">/{{ cmd.name }}</span>
+              <span class="min-w-0 flex-1 text-[11px] leading-5 text-muted line-clamp-2">{{ cmd.description }}</span>
+            </button>
+          </div>
+        </div>
+      </Transition>
+
+      <!-- @ file suggestions -->
+      <Transition name="fade">
+        <div
+          v-if="atOpen"
+          class="absolute bottom-full start-0 end-0 z-30 mb-2 overflow-hidden rounded-xl border border-border bg-panel shadow-[var(--shadow)]"
+        >
+          <div class="flex items-center gap-1.5 border-b border-border/70 px-3 py-2 text-[10.5px] font-medium text-muted">
+            <AtSign class="h-3 w-3 text-accent" />
+            {{ t('files') }}
+          </div>
+          <div class="max-h-64 overflow-y-auto p-1.5">
+            <div v-if="filteredFiles.length === 0" class="px-3 py-3 text-center text-xs text-muted">
+              {{ t('noFiles') }}
+            </div>
+            <button
+              v-for="(file, idx) in filteredFiles"
+              :key="file"
+              type="button"
+              class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start transition-colors hover:bg-panel2"
+              :class="idx === atIndex ? 'bg-accent-soft' : ''"
+              @mouseenter="atIndex = idx"
+              @mousedown.prevent="chooseFile(file)"
+            >
+              <FileText class="h-3.5 w-3.5 shrink-0 text-muted" />
+              <span class="mono min-w-0 flex-1 truncate text-[11px] text-text/90" dir="ltr">{{ file }}</span>
+            </button>
+          </div>
+        </div>
+      </Transition>
+
+      <!-- composer card -->
+      <div
+        data-composer-card
+        class="relative rounded-2xl border border-border bg-panel shadow-[var(--shadow)] transition-colors focus-within:border-accent/45"
+        @dragover.prevent="dragging = true"
+        @dragleave="dragging = false"
+        @drop.prevent="onDrop"
+      >
+        <!-- attachments -->
+        <div v-if="attachments.length" class="flex flex-wrap items-center gap-2 px-3 pt-3">
+          <div
+            v-for="a in attachments"
+            :key="a.id"
+            class="group relative flex items-center gap-2 rounded-xl border border-border bg-panel2 py-1 pe-2 ps-1.5 text-[11px]"
+          >
+            <img
+              v-if="a.kind === 'image' && a.preview"
+              :src="a.preview"
+              class="h-9 w-9 rounded-lg object-cover"
+            />
+            <span v-else class="flex h-9 w-9 items-center justify-center rounded-lg bg-panel3 text-muted">
+              <FileText class="h-4 w-4" />
+            </span>
+            <span class="max-w-[150px] truncate">{{ a.name }}</span>
+            <button
+              type="button"
+              class="rounded-md p-0.5 text-muted transition-colors hover:bg-panel3 hover:text-danger"
+              :title="t('removeAttachment')"
+              @click="removeAttachment(a.id)"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          ref="textarea"
+          v-model="text"
+          dir="auto"
+          rows="1"
+          :placeholder="t('placeholder')"
+          class="block max-h-[200px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[0.93rem] leading-7 text-text outline-none placeholder:text-muted/70"
+          @input="onInput"
+          @click="detectAt()"
+          @keydown="onKeydown"
+          @paste="onPaste"
+          @compositionstart="onCompositionStart"
+          @compositionend="onCompositionEnd"
+        />
+
+        <div class="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+          <div class="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              class="rounded-lg p-2 text-muted transition-colors hover:bg-panel2 hover:text-text"
+              :title="t('attach')"
+              @click="fileInput?.click()"
+            >
+              <Paperclip class="h-4 w-4" />
+            </button>
+            <input
+              ref="fileInput"
+              type="file"
+              multiple
+              class="hidden"
+              @change="onFileChange"
+            />
+            <ModelPicker />
+            <span class="hidden min-w-0 items-center gap-1 truncate text-[10.5px] text-muted/75 2xl:flex">
+              <CornerDownLeft class="h-3 w-3 shrink-0" />
+              {{ t('inputHint') }}
+            </span>
+          </div>
+          <div class="flex shrink-0 items-center gap-2">
+            <button
+              v-if="running"
+              type="button"
+              class="flex h-9 items-center gap-1.5 rounded-xl border border-danger/30 bg-danger-soft px-3.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/20"
+              @click="stopPrompt()"
+            >
+              <Square class="h-3.5 w-3.5 fill-current" />
+              {{ t('stop') }}
+            </button>
+            <button
+              v-else
+              type="button"
+              :disabled="!canSend"
+              class="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-[#0b1020] shadow-sm transition-all hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-35"
+              :title="t('send')"
+              @click="submit()"
+            >
+              <LoaderCircle v-if="sending || creating" class="spin h-4 w-4" />
+              <Send v-else class="h-4 w-4 rtl:rotate-180" />
+            </button>
+          </div>
+        </div>
+
+        <!-- drop overlay -->
+        <div
+          v-if="dragging"
+          class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-panel/90 text-sm font-medium text-accent"
+        >
+          {{ t('dropHint') }}
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

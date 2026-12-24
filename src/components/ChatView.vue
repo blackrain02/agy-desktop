@@ -1,0 +1,230 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { ArrowDown, FolderOpen } from 'lucide-vue-next'
+import logoUrl from '../assets/antigravity-logo.svg'
+import {
+  activeProject,
+  loadingSession,
+  quickSend,
+  running,
+  snapshot,
+} from '../lib/store'
+import { t, formatTime } from '../lib/i18n'
+import MessageItem from './MessageItem.vue'
+
+const scroller = ref<HTMLElement | null>(null)
+const atBottom = ref(true)
+
+const messages = computed(() => snapshot.value?.messages || [])
+const hasMessages = computed(() => messages.value.length > 0)
+
+const lastAssistant = computed(() => {
+  const msgs = messages.value
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].role === 'assistant') return msgs[i]
+  }
+  return null
+})
+
+const showWorking = computed(() => {
+  if (!running.value) return false
+  if (!hasMessages.value) return true
+  const last = messages.value[messages.value.length - 1]
+  if (last.role === 'user') return true
+  const assistant = lastAssistant.value
+  if (!assistant) return true
+  if (!assistant.parts.length) return true
+  const lastPart = assistant.parts[assistant.parts.length - 1]
+  if (lastPart.type === 'thought') return true
+  if (lastPart.type === 'tool' && lastPart.status === 'in_progress') return false
+  return false
+})
+
+function scrollToBottom(smooth = false) {
+  const el = scroller.value
+  if (!el) return
+  el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  atBottom.value = true
+}
+
+function onScroll() {
+  const el = scroller.value
+  if (!el) return
+  const distance = el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop)
+  atBottom.value = distance < 120
+}
+
+watch(
+  () => snapshot.value?.messages,
+  async () => {
+    await nextTick()
+    if (atBottom.value) scrollToBottom()
+  },
+  { deep: true },
+)
+
+watch(
+  () => snapshot.value?.sessionId,
+  async () => {
+    atBottom.value = true
+    await nextTick()
+    scrollToBottom()
+  },
+)
+
+watch(
+  () => snapshot.value?.running,
+  async (val) => {
+    if (val) {
+      atBottom.value = true
+      await nextTick()
+      scrollToBottom()
+    }
+  },
+)
+
+function fmt(n: any): string {
+  const v = Number(n || 0)
+  if (v >= 1_000_000) return (v / 1_000_000).toFixed(1) + 'M'
+  if (v >= 1000) return (v / 1000).toFixed(1) + 'k'
+  return String(v)
+}
+
+const usageLine = computed(() => {
+  const snap = snapshot.value
+  if (!snap || snap.running) return ''
+  const tu = snap.usage?.turnUsage
+  if (!tu) return ''
+  return t('turnUsage', {
+    input: fmt(tu.inputTokens),
+    output: fmt(tu.outputTokens),
+    cached: fmt(tu.cachedReadTokens),
+  })
+})
+
+const projectName = computed(() => {
+  const p = activeProject.value.replace(/\/+$/, '')
+  return p.split('/').pop() || p
+})
+
+function openFolder() {
+  if (!activeProject.value) return
+  import('../lib/api').then(({ api }) => api.post('/api/open', { path: activeProject.value }).catch(() => {}))
+}
+
+</script>
+
+<template>
+  <div class="relative flex min-h-0 flex-1 flex-col">
+    <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto" @scroll="onScroll">
+      <!-- loading previous session skeleton -->
+      <div v-if="loadingSession" class="mx-auto w-full max-w-[840px] px-6 pb-8 pt-7">
+        <div class="mb-5 flex items-center justify-between border-b border-border/70 pb-3">
+          <div class="skeleton h-4 w-52"></div>
+          <div class="skeleton h-3 w-24"></div>
+        </div>
+        <div class="mb-7 flex flex-col items-end gap-2">
+          <div class="skeleton h-16 w-[48%] rounded-2xl"></div>
+          <div class="skeleton h-2.5 w-16"></div>
+        </div>
+        <div class="mb-4 flex items-center gap-2">
+          <div class="skeleton h-7 w-7 rounded-lg"></div>
+          <div class="skeleton h-3 w-24"></div>
+        </div>
+        <div class="flex flex-col gap-2.5 ps-1">
+          <div class="skeleton h-9 w-full rounded-xl"></div>
+          <div class="skeleton h-14 w-full rounded-xl"></div>
+          <div class="skeleton h-14 w-full rounded-xl"></div>
+          <div class="skeleton h-3.5 w-[88%]"></div>
+          <div class="skeleton h-3.5 w-[70%]"></div>
+          <div class="skeleton h-3.5 w-[52%]"></div>
+        </div>
+      </div>
+
+      <!-- empty state -->
+      <div
+        v-else-if="!hasMessages"
+        class="mx-auto flex min-h-full w-full max-w-[760px] flex-col items-center justify-center px-6 py-10 text-center"
+      >
+        <div class="mb-5 flex h-16 w-16 items-center justify-center">
+          <img :src="logoUrl" alt="agy" class="h-14 w-14 object-contain" />
+        </div>
+        <h1 class="mb-2 text-2xl font-bold tracking-tight">{{ t('emptyTitle') }}</h1>
+        <p class="mb-1 max-w-lg text-sm leading-7 text-muted">
+          {{ t('emptySubtitle', { path: projectName }) }}
+        </p>
+        <button
+          type="button"
+          class="mono mb-7 inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-panel2/60 px-3 py-1 text-[11px] text-muted transition-colors hover:text-text"
+          dir="ltr"
+          @click="openFolder()"
+        >
+          <FolderOpen class="h-3 w-3 shrink-0" />
+          <span class="truncate">{{ activeProject }}</span>
+        </button>
+        <div class="grid w-full max-w-[600px] gap-2.5 sm:grid-cols-3">
+          <button
+            type="button"
+            class="rounded-xl border border-border bg-panel2/40 px-3.5 py-3 text-start text-xs leading-6 text-text/85 transition-colors hover:border-accent/35 hover:bg-panel2"
+            @click="quickSend(t('suggestion1'))"
+          >
+            {{ t('suggestion1') }}
+          </button>
+          <button
+            type="button"
+            class="rounded-xl border border-border bg-panel2/40 px-3.5 py-3 text-start text-xs leading-6 text-text/85 transition-colors hover:border-accent/35 hover:bg-panel2"
+            @click="quickSend(t('suggestion2'))"
+          >
+            {{ t('suggestion2') }}
+          </button>
+          <button
+            type="button"
+            class="rounded-xl border border-border bg-panel2/40 px-3.5 py-3 text-start text-xs leading-6 text-text/85 transition-colors hover:border-accent/35 hover:bg-panel2"
+            @click="quickSend(t('suggestion3'))"
+          >
+            {{ t('suggestion3') }}
+          </button>
+        </div>
+      </div>
+
+      <!-- messages -->
+      <div v-else class="mx-auto w-full max-w-[840px] px-6 pb-8 pt-7">
+        <div v-if="snapshot?.title" class="mb-5 flex items-center justify-between gap-3 border-b border-border/70 pb-3">
+          <h2 class="truncate text-sm font-semibold text-text/90">{{ snapshot.title }}</h2>
+          <span v-if="snapshot.updatedAt" class="shrink-0 text-[10.5px] text-muted">
+            {{ formatTime(snapshot.updatedAt) }}
+          </span>
+        </div>
+        <template v-for="(msg, idx) in messages" :key="msg.id">
+          <MessageItem :message="msg" :running="running" :is-last="idx === messages.length - 1" />
+        </template>
+
+        <div v-if="showWorking" class="mb-6 flex items-center gap-2.5 ps-1">
+          <div
+            class="flex h-7 w-7 items-center justify-center rounded-lg bg-panel2/70 ring-1 ring-border"
+          >
+            <img :src="logoUrl" alt="agy" class="h-5 w-5 object-contain" />
+          </div>
+          <div class="dot-pulse flex items-center"><span></span><span></span><span></span></div>
+          <span class="text-xs text-muted">{{ t('working') }}</span>
+        </div>
+
+        <div class="mt-2 flex flex-wrap items-center gap-3 ps-1 text-[10.5px] text-muted">
+          <span v-if="usageLine">{{ usageLine }}</span>
+          <span v-if="snapshot?.stopReason === 'cancelled'">{{ t('stopped') }}</span>
+        </div>
+      </div>
+    </div>
+
+    <Transition name="fade">
+      <button
+        v-if="!atBottom && hasMessages"
+        type="button"
+        class="absolute bottom-[132px] end-1/2 z-10 flex h-9 w-9 translate-x-1/2 items-center justify-center rounded-full border border-border bg-panel text-muted shadow-[var(--shadow)] transition-colors hover:text-text rtl:-translate-x-1/2"
+        @click="scrollToBottom(true)"
+      >
+        <ArrowDown class="h-4 w-4" />
+      </button>
+    </Transition>
+  </div>
+</template>

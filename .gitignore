@@ -1,0 +1,8 @@
+node_modules/
+dist/
+bin/
+src-tauri/target/
+*.log
+*.WebView2/
+.DS_Store
+Thumbs.db

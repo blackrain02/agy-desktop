@@ -1,0 +1,118 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod acp;
+mod config;
+mod gui;
+mod server;
+mod session;
+mod state;
+mod wsl;
+
+use state::AppState;
+use std::sync::Arc;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--dist") {
+        if let Some(dir) = args.get(pos + 1) {
+            std::env::set_var("AGY_DESKTOP_DIST_DIR", dir);
+        }
+    }
+    if args.iter().any(|a| a == "--debug") {
+        std::env::set_var("AGY_DESKTOP_DEBUG", "1");
+    }
+
+    #[cfg(windows)]
+    {
+        let server_only = args.iter().any(|a| a == "--server");
+        let port = parse_port(&args, if server_only { 8787 } else { 0 });
+        if !server_only {
+            match start_backend_and_window(port) {
+                Ok(()) => return,
+                Err(e) => {
+                    eprintln!("agy-desktop failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            if let Err(e) = run_headless(port) {
+                eprintln!("agy-desktop failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        let port = parse_port(&args, 8787);
+        if let Err(e) = run_headless(port) {
+            eprintln!("agy-desktop failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn parse_port(args: &[String], default: u16) -> u16 {
+    args.iter()
+        .position(|a| a == "--port")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(default)
+}
+
+#[cfg(windows)]
+fn start_backend_and_window(port: u16) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+            Ok(rt) => rt,
+            Err(e) => {
+                let _ = tx.send(format!("ERR:{e}"));
+                return;
+            }
+        };
+        rt.block_on(async move {
+            let state = AppState::new();
+            let app = server::build_router(state);
+            let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(l) => l,
+                Err(e) => {
+                    let _ = tx.send(format!("ERR:{e}"));
+                    return;
+                }
+            };
+            let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
+            let _ = tx.send(format!("http://{addr}"));
+            if let Err(e) = axum::serve(listener, app).await {
+                eprintln!("server error: {e}");
+            }
+        });
+    });
+    let url = rx.recv().map_err(|e| e.to_string())?;
+    if let Some(err) = url.strip_prefix("ERR:") {
+        return Err(err.to_string());
+    }
+    gui::run(url)
+}
+
+#[cfg(not(windows))]
+fn start_backend_and_window(_port: u16) -> Result<(), String> {
+    Ok(())
+}
+
+fn run_headless(port: u16) -> Result<(), String> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async move {
+        let state: Arc<AppState> = AppState::new();
+        let app = server::build_router(state);
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .map_err(|e| format!("bind failed: {e}"))?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        println!("agy-desktop backend listening on http://{addr}");
+        axum::serve(listener, app).await.map_err(|e| e.to_string())
+    })
+}
