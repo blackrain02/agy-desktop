@@ -268,7 +268,7 @@ onBeforeUnmount(() => disposeApp())
     <!-- toasts -->
     <Teleport to="body">
       <div class="pointer-events-none fixed bottom-4 end-4 z-[100] flex flex-col gap-2">
-        <TransitionGroup name="fade">
+        <TransitionGroup name="toast">
           <div
             v-for="toast in toasts"
             :key="toast.id"

@@ -326,7 +326,7 @@ async function openPath(path: string) {
       />
     </button>
 
-    <div v-if="expanded && (hasBody || status === 'in_progress')" class="border-t border-border/70 px-3 py-2.5">
+    <div v-if="expanded && (hasBody || status === 'in_progress')" class="reveal border-t border-border/70 px-3 py-2.5">
       <div
         v-if="status === 'in_progress'"
         class="mb-2 flex items-center gap-2 text-[11px] text-accent"

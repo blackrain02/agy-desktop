@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.3 — 2026-12-24
+
+- Fixed the composer showing the Stop button beside Send while a turn is running: Stop now replaces Send in the same slot as an icon-only button (same size), and pressing Enter still queues a message while running.
+- Added smooth transitions across the app: modal/popover enter/leave animations, sliding toasts, settings tab fade-in, message/thought/tool reveal animations, animated context ring, global hover/active transitions and theme color transitions. All motion respects `prefers-reduced-motion`.
+- Session hover actions moved to the bottom corner so they never cover the running spinner on the right side of the title.
+
 ## v0.3.2 — 2026-12-24
 
 - Context usage is now shown prominently in the chat header too and includes token counts (`context 8% · 77k/1M`) next to the ring; resumed sessions poll the backend briefly so the meter always appears even if `usage_update` raced with session loading.

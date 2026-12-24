@@ -261,7 +261,7 @@ async function removeSession(s: { sessionId: string; title?: string }) {
               </div>
             </button>
             <div
-              class="absolute end-1 top-1.5 flex items-center gap-0.5 rounded-lg border border-border/70 bg-panel/95 p-0.5 opacity-0 shadow-sm transition-opacity focus-within:opacity-100 group-hover:opacity-100"
+              class="absolute bottom-1.5 end-1 flex items-center gap-0.5 rounded-lg border border-border/70 bg-panel/95 p-0.5 opacity-0 shadow-sm transition-opacity focus-within:opacity-100 group-hover:opacity-100"
             >
               <button
                 type="button"

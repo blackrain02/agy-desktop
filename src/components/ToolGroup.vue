@@ -99,7 +99,7 @@ const toolNames = computed(() => {
 
     <div
       v-if="expanded"
-      class="flex flex-col gap-1.5 border-t border-border/70 bg-panel/30 p-2"
+      class="reveal flex flex-col gap-1.5 border-t border-border/70 bg-panel/30 p-2"
     >
       <ToolCallCard v-for="p in parts" :key="p.id || p.toolCallId" :part="p" embedded />
     </div>

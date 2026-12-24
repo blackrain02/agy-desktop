@@ -405,7 +405,7 @@ async function doLogout() {
             <div class="min-w-0 flex-1 overflow-y-auto p-5">
               <template v-if="form">
                 <!-- GENERAL -->
-                <div v-if="tab === 'general'" class="max-w-xl">
+                <div v-if="tab === 'general'" class="tab-panel max-w-xl">
                   <div class="mb-5 grid grid-cols-2 gap-4">
                     <div>
                       <label class="mb-1.5 block text-xs font-medium">{{ t('languageLabel') }}</label>
@@ -514,7 +514,7 @@ async function doLogout() {
                 </div>
 
                 <!-- PERSIAN -->
-                <div v-if="tab === 'persian'" class="flex h-full max-w-2xl flex-col">
+                <div v-if="tab === 'persian'" class="tab-panel flex h-full max-w-2xl flex-col">
                   <label class="mb-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-panel2/40 p-3">
                     <input v-model="form.persianRulesEnabled" type="checkbox" class="mt-1 accent-[var(--accent)]" />
                     <span>
@@ -549,7 +549,7 @@ async function doLogout() {
                 </div>
 
                 <!-- DEFAULTS -->
-                <div v-if="tab === 'defaults'" class="max-w-xl">
+                <div v-if="tab === 'defaults'" class="tab-panel max-w-xl">
                   <div class="mb-5">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('defaultModel') }}</label>
                     <select
@@ -619,7 +619,7 @@ async function doLogout() {
                 </div>
 
                 <!-- AGY -->
-                <div v-if="tab === 'agy'" class="max-w-2xl">
+                <div v-if="tab === 'agy'" class="tab-panel max-w-2xl">
                   <div class="mb-5 rounded-xl border border-border bg-panel2/40 p-4">
                     <div class="mb-3 flex items-center justify-between gap-2">
                       <span class="text-xs font-semibold">{{ t('agyStatus') }}</span>
@@ -846,14 +846,14 @@ async function doLogout() {
                 </div>
 
                 <!-- ABOUT -->
-                <div v-if="tab === 'about'" class="max-w-xl">
+                <div v-if="tab === 'about'" class="tab-panel max-w-xl">
                   <div class="mb-4 flex items-center gap-3">
                     <div class="flex h-11 w-11 items-center justify-center">
                       <img :src="logoUrl" alt="agy" class="h-11 w-11 object-contain" />
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.3.2</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.3.3</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

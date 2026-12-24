@@ -757,13 +757,15 @@ onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
             <button
               v-if="running"
               type="button"
-              class="flex h-9 items-center gap-1.5 rounded-xl border border-danger/30 bg-danger-soft px-3 text-xs font-semibold text-danger transition-colors hover:bg-danger/20"
+              class="flex h-9 w-9 items-center justify-center rounded-xl border border-danger/30 bg-danger-soft text-danger transition-colors hover:bg-danger/20"
+              :title="t('stop')"
+              :aria-label="t('stop')"
               @click="stopPrompt()"
             >
               <Square class="h-3.5 w-3.5 fill-current" />
-              {{ t('stop') }}
             </button>
             <button
+              v-else
               type="button"
               :disabled="!canSend"
               class="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-[#0b1020] shadow-sm transition-all hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-35"

@@ -39,6 +39,7 @@ const tooltip = computed(() => {
     <svg width="14" height="14" viewBox="0 0 16 16" class="shrink-0 -rotate-90" aria-hidden="true">
       <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" class="opacity-20" />
       <circle
+        class="context-ring"
         cx="8"
         cy="8"
         r="6"

@@ -115,7 +115,7 @@ function planEntryIcon(status: string) {
 
 <template>
   <!-- user message -->
-  <div v-if="isUser" class="mb-7 flex flex-col items-end gap-1.5">
+  <div v-if="isUser" class="message-in mb-7 flex flex-col items-end gap-1.5">
     <div
       class="max-w-[88%] rounded-2xl rounded-ee-md border border-border bg-panel2 px-4 py-3 text-[0.93rem] leading-8 shadow-sm"
       :dir="userDir"
@@ -145,7 +145,7 @@ function planEntryIcon(status: string) {
   </div>
 
   <!-- assistant message -->
-  <div v-else class="mb-8">
+  <div v-else class="message-in mb-8">
     <div class="mb-2.5 flex items-center gap-2">
       <div
         class="flex h-7 w-7 items-center justify-center rounded-lg bg-panel2/70 ring-1 ring-border"
@@ -197,7 +197,7 @@ function planEntryIcon(status: string) {
           </button>
           <div
             v-if="openThoughts[seg.part.id]"
-            class="border-t border-border/60 px-3 py-2.5 text-[12px] leading-7 text-muted whitespace-pre-wrap"
+            class="reveal border-t border-border/60 px-3 py-2.5 text-[12px] leading-7 text-muted whitespace-pre-wrap"
             :dir="dirFor(seg.part.text || '')"
           >{{ seg.part.text }}</div>
         </div>
