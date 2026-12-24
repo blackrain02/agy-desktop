@@ -209,6 +209,108 @@ pub fn run_agy_cli(
     }
 }
 
+/// Run a bash script inside WSL (Windows) or locally (Linux dev). Extra args become $1, $2...
+pub fn run_bash_script(distro: &str, script: &str, args: &[String]) -> Result<CliOutput, String> {
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("wsl.exe");
+        cmd.args(["-d", distro, "-e", "bash", "-lc", script, "bash"]);
+        cmd.args(args);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("wsl.exe failed: {e}"))?;
+        Ok(CliOutput {
+            code: out.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = distro;
+        let mut cmd = std::process::Command::new("bash");
+        cmd.args(["-lc", script, "bash"]);
+        cmd.args(args);
+        let out = cmd.output().map_err(|e| format!("bash failed: {e}"))?;
+        Ok(CliOutput {
+            code: out.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        })
+    }
+}
+
+fn b64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    let mut i = 0;
+    while i + 3 <= bytes.len() {
+        let n = ((bytes[i] as u32) << 16) | ((bytes[i + 1] as u32) << 8) | bytes[i + 2] as u32;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        out.push(TABLE[(n & 63) as usize] as char);
+        i += 3;
+    }
+    if i < bytes.len() {
+        let b0 = bytes[i] as u32;
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        out.push('=');
+    }
+    out
+}
+
+/// Write a file inside WSL with mode 0600 (used for OAuth token files).
+pub fn write_secure_text(distro: &str, linux_path: &str, content: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let script = r#"set -e
+mkdir -p "$(dirname "$1")"
+umask 077
+printf '%s' "$2" | base64 -d > "$1"
+chmod 600 "$1"
+"#;
+        let b64 = b64_encode(content.as_bytes());
+        let out = run_bash_script(distro, script, &[linux_path.to_string(), b64])?;
+        if out.code != 0 {
+            return Err(format!(
+                "failed to write {linux_path}: {}",
+                if !out.stderr.trim().is_empty() {
+                    out.stderr.trim()
+                } else {
+                    out.stdout.trim()
+                }
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = distro;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Some(parent) = std::path::Path::new(linux_path).parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(linux_path)
+            .map_err(|e| e.to_string())?;
+        f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
 pub fn wsl_home(distro: &str) -> String {
     #[cfg(windows)]
     {

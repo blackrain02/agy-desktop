@@ -659,21 +659,6 @@ impl AppState {
         Ok(out)
     }
 
-    pub async fn resolve_agy_switch(&self) -> Result<String, String> {
-        let cfg = self.config.lock().await.clone();
-        {
-            let cache = self.agy_switch_path.lock().await;
-            if let Some(p) = cache.as_ref() {
-                if cfg.agy_switch_bin.trim().is_empty() || p == &cfg.agy_switch_bin {
-                    return Ok(p.clone());
-                }
-            }
-        }
-        let resolved = wsl::resolve_agy_switch(&self.distro, &cfg.agy_switch_bin)?;
-        *self.agy_switch_path.lock().await = Some(resolved.clone());
-        Ok(resolved)
-    }
-
     fn read_host_json(&self, relative: &str) -> Option<Value> {
         let path = format!(
             "{}/{}",
@@ -686,8 +671,172 @@ impl AppState {
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
     }
 
+    fn accounts_dir_linux(&self) -> String {
+        format!("{}/.gemini/accounts", self.home.trim_end_matches('/'))
+    }
+
+    fn token_paths_linux(&self) -> Vec<String> {
+        let home = self.home.trim_end_matches('/');
+        vec![
+            format!("{home}/.gemini/antigravity-cli/antigravity-oauth-token"),
+            format!("{home}/.gemini/jetski-standalone-oauth-token"),
+        ]
+    }
+
+    fn read_linux_json(&self, linux_path: &str) -> Option<Value> {
+        let host = wsl::to_host_path(&self.distro, linux_path);
+        std::fs::read_to_string(host)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    }
+
+    fn write_linux_text(&self, linux_path: &str, text: &str) -> Result<(), String> {
+        let host = wsl::to_host_path(&self.distro, linux_path);
+        if let Some(parent) = host.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(host, text).map_err(|e| format!("cannot write {linux_path}: {e}"))
+    }
+
+    fn read_manifest(&self) -> Value {
+        self.read_host_json(".gemini/accounts/manifest.json")
+            .unwrap_or_else(|| json!({}))
+    }
+
+    fn write_manifest(&self, manifest: &Value) -> Result<(), String> {
+        let path = format!("{}/manifest.json", self.accounts_dir_linux());
+        let text = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
+        self.write_linux_text(&path, &text)
+    }
+
+    fn invalidate_quota_cache(&self) {
+        let path = format!("{}/.quota_cache.json", self.accounts_dir_linux());
+        let host = wsl::to_host_path(&self.distro, &path);
+        let _ = std::fs::remove_file(host);
+    }
+
+    fn read_active_token(&self) -> Option<Value> {
+        for path in self.token_paths_linux() {
+            if let Some(data) = self.read_linux_json(&path) {
+                if data.get("token").map(|t| t.is_object()).unwrap_or(false) {
+                    return Some(data);
+                }
+            }
+        }
+        None
+    }
+
+    fn sync_token_to_paths(&self, payload: &Value) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(payload).map_err(|e| e.to_string())?;
+        let mut ok = false;
+        let mut last_err: Option<String> = None;
+        for path in self.token_paths_linux() {
+            match wsl::write_secure_text(&self.distro, &path, &text) {
+                Ok(()) => ok = true,
+                Err(e) => last_err = Some(e),
+            }
+        }
+        if ok {
+            Ok(())
+        } else {
+            Err(last_err.unwrap_or_else(|| "failed to write token files".into()))
+        }
+    }
+
+    fn resolve_account_key(manifest: &Value, identifier: &str) -> Option<String> {
+        let accounts: Vec<String> = manifest
+            .as_object()
+            .map(|obj| {
+                obj.keys()
+                    .filter(|k| !k.starts_with("__"))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Ok(idx) = identifier.parse::<usize>() {
+            if idx >= 1 && idx <= accounts.len() {
+                return Some(accounts[idx - 1].clone());
+            }
+        }
+        if manifest.get(identifier).is_some() && !identifier.starts_with("__") {
+            return Some(identifier.to_string());
+        }
+        let matches: Vec<String> = accounts
+            .into_iter()
+            .filter(|k| k.to_lowercase().contains(&identifier.to_lowercase()))
+            .collect();
+        if matches.len() == 1 {
+            return Some(matches[0].clone());
+        }
+        None
+    }
+
+    fn account_token_path(&self, manifest: &Value, key: &str) -> String {
+        manifest
+            .get(key)
+            .and_then(|v| v.get("path"))
+            .and_then(Value::as_str)
+            .filter(|p| !p.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{}/{key}.json", self.accounts_dir_linux()))
+    }
+
+    fn activate_account(&self, manifest: &mut Value, key: &str) -> Result<(), String> {
+        let path = self.account_token_path(manifest, key);
+        let mut data = self
+            .read_linux_json(&path)
+            .ok_or_else(|| format!("Token file for '{key}' is missing at {path}"))?;
+        if data.get("token").map(|t| t.is_object()).unwrap_or(false) == false {
+            return Err(format!("Token file for '{key}' is invalid"));
+        }
+        if let Some(obj) = data.as_object_mut() {
+            if !obj.contains_key("auth_method") {
+                obj.insert("auth_method".into(), json!("consumer"));
+            }
+        }
+        let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
+        let _ = wsl::write_secure_text(&self.distro, &path, &text);
+        self.sync_token_to_paths(&data)?;
+        if let Some(obj) = manifest.as_object_mut() {
+            obj.insert("__active__".into(), json!(key));
+        }
+        Ok(())
+    }
+
+    fn base64url_decode(input: &str) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut buf: u32 = 0;
+        let mut bits: u32 = 0;
+        for b in input.bytes() {
+            let val = match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'-' | b'+' => 62,
+                b'_' | b'/' => 63,
+                b'=' => break,
+                _ => continue,
+            };
+            buf = (buf << 6) | val as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((buf >> bits) as u8);
+                buf &= if bits == 0 { 0 } else { (1u32 << bits) - 1 };
+            }
+        }
+        Some(out)
+    }
+
+    fn email_from_token(payload: &Value) -> Option<String> {
+        let id_token = payload.get("id_token").and_then(Value::as_str)?;
+        let payload_part = id_token.split('.').nth(1)?;
+        let bytes = Self::base64url_decode(payload_part)?;
+        let data: Value = serde_json::from_slice(&bytes).ok()?;
+        data.get("email").and_then(Value::as_str).map(str::to_string)
+    }
+
     pub async fn accounts_overview(&self) -> Value {
-        let switch = self.resolve_agy_switch().await;
         let manifest = self.read_host_json(".gemini/accounts/manifest.json");
         let cache = self.read_host_json(".gemini/accounts/.quota_cache.json");
         let mut active: Option<String> = None;
@@ -746,24 +895,11 @@ impl AppState {
             "active": active,
             "quotaCachedAt": cache_ts,
             "quotaAgeSeconds": cache_ts.map(|t| (now - t).max(0.0)),
-            "switchPath": switch.as_ref().ok().cloned(),
-            "available": switch.is_ok(),
-            "error": switch.as_ref().err().cloned(),
+            "switchPath": Value::Null,
+            "available": true,
+            "native": true,
+            "error": Value::Null,
         })
-    }
-
-    async fn agy_switch_cli(&self, args: Vec<String>) -> Result<Value, String> {
-        let bin = self.resolve_agy_switch().await?;
-        let distro = self.distro.clone();
-        let cwd = self.home.clone();
-        let out = tokio::task::spawn_blocking(move || wsl::run_agy_cli(&distro, &cwd, &bin, &args))
-            .await
-            .map_err(|e| e.to_string())??;
-        Ok(json!({
-            "code": out.code,
-            "stdout": out.stdout,
-            "stderr": out.stderr,
-        }))
     }
 
     async fn reset_workspaces(&self) {
@@ -780,70 +916,170 @@ impl AppState {
         }
     }
 
-    fn switch_result_output(res: &Value) -> Result<String, String> {
-        let code = res.get("code").and_then(Value::as_i64).unwrap_or(-1);
-        let stdout = res.get("stdout").and_then(Value::as_str).unwrap_or("");
-        let stderr = res.get("stderr").and_then(Value::as_str).unwrap_or("");
-        if code == 0 {
-            Ok(stdout.trim().to_string())
-        } else if !stderr.trim().is_empty() {
-            Err(stderr.trim().to_string())
-        } else if !stdout.trim().is_empty() {
-            Err(stdout.trim().to_string())
-        } else {
-            Err(format!("agy-switch exited with code {code}"))
-        }
-    }
-
     pub async fn accounts_switch(self: &Arc<Self>, name: &str) -> Result<Value, String> {
-        let res = self
-            .agy_switch_cli(vec!["-w".into(), name.to_string()])
-            .await?;
-        let output = Self::switch_result_output(&res)?;
+        let mut manifest = self.read_manifest();
+        let key = Self::resolve_account_key(&manifest, name)
+            .ok_or_else(|| format!("Account '{name}' not found"))?;
+        self.activate_account(&mut manifest, &key)?;
+        self.write_manifest(&manifest)?;
         self.reset_workspaces().await;
         *self.status_cache.lock().await = None;
-        self.emit(json!({"type": "accounts/changed", "reason": "switch", "active": name, "reset": true}));
-        Ok(json!({"ok": true, "active": name, "output": output}))
+        self.emit(json!({"type": "accounts/changed", "reason": "switch", "active": key, "reset": true}));
+        Ok(json!({"ok": true, "active": key, "output": format!("Switched to: {key}")}))
     }
 
     pub async fn accounts_save(self: &Arc<Self>, name: Option<String>) -> Result<Value, String> {
-        let mut args = vec!["-s".to_string()];
-        if let Some(n) = name.filter(|s| !s.trim().is_empty()) {
-            args.push(n.trim().to_string());
+        let mut data = self
+            .read_active_token()
+            .ok_or("No active token found. Please login once using agy before saving.")?;
+        if let Some(obj) = data.as_object_mut() {
+            if !obj.contains_key("auth_method") {
+                obj.insert("auth_method".into(), json!("consumer"));
+            }
         }
-        let res = self.agy_switch_cli(args).await?;
-        let output = Self::switch_result_output(&res)?;
+        let label = name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| Self::email_from_token(&data))
+            .ok_or("Account label cannot be empty")?;
+        let safe: String = label
+            .chars()
+            .map(|c| if c == '/' || c == '\\' || c == ':' { '_' } else { c })
+            .collect();
+        let dest = format!("{}/{}.json", self.accounts_dir_linux(), safe);
+        let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
+        wsl::write_secure_text(&self.distro, &dest, &text)?;
+        self.sync_token_to_paths(&data)?;
+        let mut manifest = self.read_manifest();
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Some(obj) = manifest.as_object_mut() {
+            obj.insert(
+                label.clone(),
+                json!({
+                    "email": label,
+                    "path": dest,
+                    "saved_at": now_secs.to_string(),
+                }),
+            );
+            obj.insert("__active__".into(), json!(label));
+        }
+        self.write_manifest(&manifest)?;
+        self.invalidate_quota_cache();
         self.emit(json!({"type": "accounts/changed", "reason": "save", "reset": false}));
-        Ok(json!({"ok": true, "output": output}))
+        Ok(json!({"ok": true, "active": label, "output": format!("Saved and activated: {label}")}))
     }
 
     pub async fn accounts_delete(self: &Arc<Self>, name: &str) -> Result<Value, String> {
-        let res = self
-            .agy_switch_cli(vec!["-d".into(), name.to_string()])
-            .await?;
-        let output = Self::switch_result_output(&res)?;
+        let mut manifest = self.read_manifest();
+        let key = Self::resolve_account_key(&manifest, name)
+            .ok_or_else(|| format!("Account '{name}' not found"))?;
+        let acc_path = self.account_token_path(&manifest, &key);
+        if let Some(obj) = manifest.as_object_mut() {
+            obj.remove(&key);
+        }
+        let _ = std::fs::remove_file(wsl::to_host_path(&self.distro, &acc_path));
+        let was_active = manifest.get("__active__").and_then(Value::as_str) == Some(key.as_str());
+        if was_active {
+            let remaining: Vec<String> = manifest
+                .as_object()
+                .map(|obj| {
+                    obj.keys()
+                        .filter(|k| !k.starts_with("__"))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(next) = remaining.first() {
+                if let Some(obj) = manifest.as_object_mut() {
+                    obj.insert("__active__".into(), json!(next));
+                }
+                if let Err(e) = self.activate_account(&mut manifest, next) {
+                    self.write_manifest(&manifest)?;
+                    self.invalidate_quota_cache();
+                    return Err(e);
+                }
+            } else {
+                if let Some(obj) = manifest.as_object_mut() {
+                    obj.remove("__active__");
+                }
+                for p in self.token_paths_linux() {
+                    let _ = std::fs::remove_file(wsl::to_host_path(&self.distro, &p));
+                }
+            }
+        }
+        self.write_manifest(&manifest)?;
+        self.invalidate_quota_cache();
         self.reset_workspaces().await;
         *self.status_cache.lock().await = None;
         self.emit(json!({"type": "accounts/changed", "reason": "delete", "active": Value::Null, "reset": true}));
-        Ok(json!({"ok": true, "output": output}))
+        Ok(json!({"ok": true, "output": format!("Deleted account: {key}")}))
     }
 
     pub async fn accounts_refresh(self: &Arc<Self>) -> Result<Value, String> {
-        let res = self
-            .agy_switch_cli(vec!["-r".into(), "-l".into()])
-            .await?;
-        let output = Self::switch_result_output(&res)?;
+        let manifest = self.read_manifest();
+        let keys: Vec<String> = manifest
+            .as_object()
+            .map(|obj| {
+                obj.keys()
+                    .filter(|k| !k.starts_with("__"))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if keys.is_empty() {
+            return Ok(json!({"ok": true, "output": "No saved accounts"}));
+        }
+        let agy = self.resolve_agy().await?;
+        let distro = self.distro.clone();
+        let mut tasks = Vec::new();
+        for key in keys {
+            let token_path = self.account_token_path(&manifest, &key);
+            let host_ok = std::fs::metadata(wsl::to_host_path(&distro, &token_path)).is_ok();
+            let distro = distro.clone();
+            let agy = agy.clone();
+            tasks.push(async move {
+                if !host_ok {
+                    return (key, json!({"error": "Missing token file"}));
+                }
+                let res = tokio::task::spawn_blocking(move || {
+                    fetch_account_usage_blocking(&distro, &agy, &token_path)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                let value = match res {
+                    Ok(v) => v,
+                    Err(e) => json!({"error": e}),
+                };
+                (key, value)
+            });
+        }
+        let results = futures_util::future::join_all(tasks).await;
+        let mut usages = serde_json::Map::new();
+        for (key, value) in results {
+            usages.insert(key, value);
+        }
+        let cache = json!({
+            "timestamp": SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0),
+            "usages": usages,
+        });
+        let cache_path = format!("{}/.quota_cache.json", self.accounts_dir_linux());
+        self.write_linux_text(&cache_path, &serde_json::to_string_pretty(&cache).map_err(|e| e.to_string())?)?;
         self.emit(json!({"type": "accounts/changed", "reason": "refresh", "reset": false}));
-        Ok(json!({"ok": true, "output": output}))
+        Ok(json!({"ok": true, "output": "Quota updated"}))
     }
 
     pub async fn accounts_logout(self: &Arc<Self>) -> Result<Value, String> {
-        let res = self.agy_switch_cli(vec!["--logout".into()]).await?;
-        let output = Self::switch_result_output(&res)?;
+        for p in self.token_paths_linux() {
+            let _ = std::fs::remove_file(wsl::to_host_path(&self.distro, &p));
+        }
+        self.invalidate_quota_cache();
         self.reset_workspaces().await;
         *self.status_cache.lock().await = None;
         self.emit(json!({"type": "accounts/changed", "reason": "logout", "reset": true}));
-        Ok(json!({"ok": true, "output": output}))
+        Ok(json!({"ok": true, "output": "Logged out. Run agy login with your new account."}))
     }
 
     pub async fn cli(self: &Arc<Self>, cwd: Option<String>, args: Vec<String>) -> Result<Value, String> {
@@ -1253,6 +1489,87 @@ fn parse_skill_frontmatter(text: &str) -> (Option<String>, Option<String>) {
     }
     flush(&current_key, &mut buffer, &mut name, &mut description);
     (name, description)
+}
+
+fn fetch_account_usage_blocking(distro: &str, agy: &str, token_path: &str) -> Result<Value, String> {
+    let script = r#"set -e
+agy="$1"
+src="$2"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/.gemini/antigravity-cli"
+cp "$src" "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
+chmod 600 "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
+HOME="$tmp" timeout 12 "$agy" -p /usage --output-format json 2>/dev/null
+"#;
+    let args = vec![agy.to_string(), token_path.to_string()];
+    let out = wsl::run_bash_script(distro, script, &args)?;
+    if out.code != 0 {
+        let msg = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else {
+            format!("usage fetch failed (code {})", out.code)
+        };
+        return Err(msg);
+    }
+    let root: Value = serde_json::from_str(out.stdout.trim())
+        .map_err(|e| format!("invalid usage response: {e}"))?;
+    let groups = root
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut stats = json!({
+        "gemini_5h": [100, null],
+        "gemini_weekly": [100, null],
+        "claude_5h": [100, null],
+        "claude_weekly": [100, null],
+    });
+    for g in groups {
+        let gname = g
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let buckets = g
+            .get("buckets")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for b in buckets {
+            let bid = b.get("id").and_then(Value::as_str).unwrap_or("");
+            let window = b.get("window").and_then(Value::as_str).unwrap_or("");
+            let rem = (b
+                .get("remaining_fraction")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                * 100.0) as i64;
+            let reset = b.get("reset_time").cloned().unwrap_or(Value::Null);
+            let key = if gname.contains("gemini") {
+                if window == "5h" || bid.contains("5h") {
+                    Some("gemini_5h")
+                } else if window == "weekly" || bid.contains("weekly") {
+                    Some("gemini_weekly")
+                } else {
+                    None
+                }
+            } else if gname.contains("claude") || gname.contains("3p") || gname.contains("gpt") {
+                if window == "5h" || bid.contains("5h") {
+                    Some("claude_5h")
+                } else if window == "weekly" || bid.contains("weekly") {
+                    Some("claude_weekly")
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(k) = key {
+                stats[k] = json!([rem, reset]);
+            }
+        }
+    }
+    Ok(stats)
 }
 
 fn mime_for_path(path: &str) -> &'static str {

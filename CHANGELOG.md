@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.1 — 2026-12-24
+
+- **Native account hub**: the core of `agy-switch` is now implemented directly in the Rust backend (no Python script or `agy-switch` installation needed). Accounts list, switching (rewrites agy token files securely and restarts workspaces), saving the current account, deleting accounts, logout and quota refresh (runs `agy -p /usage` in an isolated temporary HOME per account) all work out of the box with only `agy` installed in WSL.
+- Removed the optional `agy-switch` path setting from Settings → General.
+- Project version bumped to 0.2.1.
+
 ## v0.2.0 — 2026-12-24
 
 - **Built-in offline Persian/English voice input**: the tinyasr engine (GPL-3.0-or-later) and the `en-fa` model (Zipformer2 int4 + Silero VAD) are compiled and embedded directly into the app — no external dictation program needed.

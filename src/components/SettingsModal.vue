@@ -345,16 +345,7 @@ async function doLogout() {
                     />
                     <p class="mt-1.5 text-[11px] leading-5 text-muted">{{ t('agyBinHint') }}</p>
                   </div>
-                  <div class="mb-5">
-                    <label class="mb-1.5 block text-xs font-medium">{{ t('agySwitchBinLabel') }}</label>
-                    <input
-                      v-model="form.agySwitchBin"
-                      dir="ltr"
-                      class="mono w-full rounded-lg border border-border bg-panel2 px-3 py-2 text-xs outline-none focus:border-accent/50"
-                      placeholder="$HOME/bin/agy-switch"
-                    />
-                    <p class="mt-1.5 text-[11px] leading-5 text-muted">{{ t('agySwitchBinHint') }}</p>
-                  </div>
+
                 </div>
 
                 <!-- PERSIAN -->
@@ -624,7 +615,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.2.0</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.2.1</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

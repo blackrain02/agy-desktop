@@ -17,7 +17,7 @@ Built with **Rust** (native window via `wry` + `tao`, local Axum HTTP/WebSocket 
 1. **Windows 10/11** with **WSL 2** and a Linux distro (Ubuntu by default).
 2. Inside WSL:
    - Install the Antigravity CLI (`agy`) and sign in once (`agy login` or just run `agy` and follow the browser login).
-   - Optional: install [`agy-switch`](https://github.com) in `~/bin/agy-switch` (or anywhere on `PATH`) if you want multi-account switching and quota bars in the app.
+   - That is all — account switching and quota bars are built into the app (no `agy-switch` installation needed).
 3. **WebView2 runtime** on Windows — already included in Windows 11; on Windows 10 install the Microsoft Edge WebView2 Evergreen Runtime if needed.
 
 ### Install / run
@@ -43,7 +43,7 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **Input**: attachments (images and text files), drag & drop, paste images, `/` slash commands from `agy`, and an `@` menu that lists **skills** (from `.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`) plus project files. Selecting a skill inserts `/skill-name` so agy runs it; selecting a file inserts its path.
 - **Persian writing quality**: modern Persian orthography rules appended to each new session via ACP `_meta` system prompt; conservative output normalizer for Arabic letters and ezafe hamza (skips code and URLs).
 - **agy control panel** in **Settings → agy**: login status, login/logout, usage/quota, **Update agy** button (`agy update` in WSL), and a console for `mcp list`, `plugin list`, `agents`, `conversations list`, etc.
-- **agy-switch integration** (button in the sidebar footer): saved accounts with Gemini/Claude quota bars, switch account (restarts agy workspaces), save current account, delete, refresh quota, and sign in with a new account.
+- **Built-in account manager** (button in the sidebar footer, no extra tool needed): saved accounts with Gemini/Claude quota bars, switch account (rewrites agy token files securely and restarts workspaces), save current account, delete, refresh quota (runs `agy -p /usage` in an isolated temporary HOME per account), logout, and sign in with a new account. All stored under `~/.gemini/accounts` in WSL, compatible with existing `agy-switch` data.
 - **Antigravity logo** and Windows window icon.
 - All network listeners bind to `127.0.0.1` only; tokens stay managed by `agy` inside WSL.
 
@@ -52,7 +52,7 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **Projects**: the folder you choose is the workspace passed to `agy acp` (`cd` inside WSL). You can keep multiple WSL folders and switch between them.
 - **Persian replies**: the app injects a concise modern-Persian orthography instruction into each new session. You can edit or disable it in **Settings → Persian writing**.
 - **Models**: `Gemini Helium` / `Gemini Hydrogen` base models plus a separate thinking level (`Low`, `Medium`, `High`, `Extra`). The same options exist as defaults in **Settings → Defaults**.
-- **Accounts**: `agy-switch` lives inside WSL. Switching accounts rewrites the active `agy` token files and the app restarts its `agy acp` workers so the next request uses the selected account. To add a new account: **Accounts → Sign in with a new account**, complete the login in the opened terminal window, then click **Save current account**.
+- **Accounts**: managed natively by the app (compatible with the `~/.gemini/accounts` manifest/token format used by `agy-switch`, but `agy-switch` does not need to be installed). Switching accounts rewrites the active `agy` token files and the app restarts its `agy acp` workers so the next request uses the selected account. To add a new account: **Accounts → Sign in with a new account**, complete the login in the opened terminal window, then click **Save current account**.
 - **Rename** is stored in the app config (agy CLI has no rename command); the conversation itself is untouched. **Delete** removes the conversation from agy storage via `agy conversations clean -y <id>`.
 
 ## Configuration
@@ -130,7 +130,7 @@ src/                 Vue 3 + TypeScript + Tailwind UI (Vite)
                      bidi heuristics, Persian normalizer, sound, i18n
 src-tauri/           Rust backend
   src/acp.rs         JSON-RPC client for `agy acp` (stdio)
-  src/state.rs       workspaces, sessions, prompts, permissions, CLI/account bridge
+  src/state.rs       workspaces, sessions, prompts, permissions, CLI bridge, native account manager
   src/session.rs     ACP update reducer / session snapshots
   src/server.rs      Axum HTTP + WebSocket API, embedded frontend assets
   src/gui.rs         native Windows window (wry + tao) with Antigravity icon
