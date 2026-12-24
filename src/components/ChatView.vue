@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowDown, FolderOpen } from 'lucide-vue-next'
 import logoUrl from '../assets/antigravity-logo.svg'
 import {
@@ -26,18 +26,62 @@ const lastAssistant = computed(() => {
   return null
 })
 
-const showWorking = computed(() => {
-  if (!running.value) return false
-  if (!hasMessages.value) return true
-  const last = messages.value[messages.value.length - 1]
-  if (last.role === 'user') return true
-  const assistant = lastAssistant.value
-  if (!assistant) return true
-  if (!assistant.parts.length) return true
-  const lastPart = assistant.parts[assistant.parts.length - 1]
-  if (lastPart.type === 'thought') return true
-  if (lastPart.type === 'tool' && lastPart.status === 'in_progress') return false
-  return false
+const activeTool = computed<any | null>(() => {
+  if (!running.value) return null
+  const msgs = messages.value
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i]
+    if (m.role !== 'assistant') continue
+    for (let j = m.parts.length - 1; j >= 0; j--) {
+      const p = m.parts[j]
+      if (p.type === 'tool' && p.status === 'in_progress') return p
+    }
+    break
+  }
+  return null
+})
+
+const turnElapsed = ref(0)
+let turnStartedAt = 0
+let turnTimer: ReturnType<typeof setInterval> | null = null
+
+function startTurnTimer() {
+  if (turnTimer) return
+  turnStartedAt = Date.now()
+  turnElapsed.value = 0
+  turnTimer = setInterval(() => {
+    turnElapsed.value = Math.floor((Date.now() - turnStartedAt) / 1000)
+  }, 1000)
+}
+function stopTurnTimer() {
+  if (turnTimer) {
+    clearInterval(turnTimer)
+    turnTimer = null
+  }
+}
+watch(
+  running,
+  (val) => {
+    if (val) startTurnTimer()
+    else stopTurnTimer()
+  },
+  { immediate: true },
+)
+onBeforeUnmount(stopTurnTimer)
+
+const turnElapsedLabel = computed(() => {
+  const m = Math.floor(turnElapsed.value / 60)
+  const s = turnElapsed.value % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+})
+
+const activityLabel = computed(() => {
+  const tool = activeTool.value
+  if (tool) {
+    const name = tool.title || tool.name || 'tool'
+    return t('runningTool', { name })
+  }
+  return t('working')
 })
 
 function scrollToBottom(smooth = false) {
@@ -199,14 +243,17 @@ function openFolder() {
           <MessageItem :message="msg" :running="running" :is-last="idx === messages.length - 1" />
         </template>
 
-        <div v-if="showWorking" class="mb-6 flex items-center gap-2.5 ps-1">
+        <div v-if="running" class="mb-6 flex items-center gap-2.5 ps-1">
           <div
-            class="flex h-7 w-7 items-center justify-center rounded-lg bg-panel2/70 ring-1 ring-border"
+            class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-panel2/70 ring-1 ring-border"
           >
             <img :src="logoUrl" alt="agy" class="h-5 w-5 object-contain" />
           </div>
-          <div class="dot-pulse flex items-center"><span></span><span></span><span></span></div>
-          <span class="text-xs text-muted">{{ t('working') }}</span>
+          <div class="dot-pulse flex shrink-0 items-center"><span></span><span></span><span></span></div>
+          <span class="min-w-0 flex-1 truncate text-xs text-muted">{{ activityLabel }}</span>
+          <span class="mono shrink-0 rounded-md border border-border bg-panel2/60 px-1.5 py-0.5 text-[10.5px] text-muted" dir="ltr">
+            {{ turnElapsedLabel }}
+          </span>
         </div>
 
         <div class="mt-2 flex flex-wrap items-center gap-3 ps-1 text-[10.5px] text-muted">

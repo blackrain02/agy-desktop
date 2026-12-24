@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ChevronDown,
   FilePen,
@@ -23,10 +23,50 @@ import { calcDirection } from '../lib/bidi'
 
 const props = defineProps<{ part: any }>()
 
-// Always start collapsed: expanding huge diffs automatically while loading old sessions could freeze the UI.
-const expanded = ref(false)
+// Completed tools start collapsed (old sessions can have huge diffs); running tools open automatically
+// so the user can see what is currently executing.
+const expanded = ref(props.part?.status === 'in_progress')
 
 const status = computed<string>(() => props.part?.status || 'pending')
+
+const elapsed = ref(0)
+let timer: ReturnType<typeof setInterval> | null = null
+let startedAt = 0
+
+function startElapsed() {
+  if (timer) return
+  startedAt = Date.now()
+  elapsed.value = 0
+  timer = setInterval(() => {
+    elapsed.value = Math.floor((Date.now() - startedAt) / 1000)
+  }, 1000)
+}
+function stopElapsed() {
+  if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
+}
+watch(
+  status,
+  (s) => {
+    if (s === 'in_progress') {
+      expanded.value = true
+      startElapsed()
+    } else {
+      stopElapsed()
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(stopElapsed)
+
+const statusText = computed(() => {
+  if (status.value === 'in_progress' && elapsed.value > 0) {
+    return `${statusLabel.value} · ${elapsed.value}s`
+  }
+  return statusLabel.value
+})
 const statusLabel = computed(() => {
   switch (status.value) {
     case 'in_progress':
@@ -64,6 +104,10 @@ const summary = computed(() => {
   if (typeof raw.Pattern === 'string') return raw.Pattern
   if (typeof raw.Query === 'string') return raw.Query
   if (typeof raw.DirectoryPath === 'string') return raw.DirectoryPath
+  if (typeof raw.Action === 'string') {
+    const task = typeof raw.TaskId === 'string' ? raw.TaskId.split('/').pop() : ''
+    return task ? `${raw.Action} · ${task}` : raw.Action
+  }
   return p.name || 'tool'
 })
 
@@ -266,7 +310,7 @@ async function openPath(path: string) {
             <LoaderCircle v-if="status === 'in_progress'" class="spin h-2.5 w-2.5" />
             <CircleCheck v-else-if="status === 'completed'" class="h-2.5 w-2.5" />
             <CircleX v-else-if="status === 'failed' || status === 'error'" class="h-2.5 w-2.5" />
-            {{ statusLabel }}
+            {{ statusText }}
           </span>
         </span>
         <span class="mt-0.5 block truncate text-[11px] text-muted mono" :dir="summaryDir">{{ summary }}</span>
@@ -277,7 +321,15 @@ async function openPath(path: string) {
       />
     </button>
 
-    <div v-if="expanded && hasBody" class="border-t border-border/70 px-3 py-2.5">
+    <div v-if="expanded && (hasBody || status === 'in_progress')" class="border-t border-border/70 px-3 py-2.5">
+      <div
+        v-if="status === 'in_progress'"
+        class="mb-2 flex items-center gap-2 text-[11px] text-accent"
+      >
+        <LoaderCircle class="spin h-3 w-3 shrink-0" />
+        <span class="font-medium">{{ t('working') }}</span>
+        <span v-if="elapsed > 0" class="mono text-muted" dir="ltr">{{ elapsed }}s</span>
+      </div>
       <!-- diffs -->
       <div v-for="dv in diffViews" :key="dv.key" class="mb-2.5 last:mb-0">
         <div class="mb-1.5 flex items-center justify-between gap-2">
@@ -375,6 +427,7 @@ async function openPath(path: string) {
       <details
         v-if="rawInputJson && diffs.length === 0 && contentTexts.length === 0 && !outputText"
         class="text-[11px]"
+        :open="status === 'in_progress'"
       >
         <summary class="cursor-pointer select-none text-muted hover:text-text">{{ t('input') }}</summary>
         <pre

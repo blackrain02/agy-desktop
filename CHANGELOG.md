@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.3 — 2026-12-24
+
+- **Live activity visibility for long-running / background work**:
+  - Running tool calls (like `run_command` / background tasks) now auto-expand while `in_progress`, show an elapsed timer, the working status line and their input parameters (e.g. command line, `manage_task` action/task id).
+  - The chat shows a persistent activity row while agy is working: spinner, current tool name (`Running: <command/title>`), and a turn timer (`mm:ss`).
+  - Completed running tools keep their output visible so background command results are shown immediately.
+  - `manage_task` cards show action and task id in the summary.
+
 ## v0.2.2 — 2026-12-24
 
 - Project switcher button now opens the project/folder picker modal directly (choose an existing project, remove it, browse WSL folders or add a new project). Removed the intermediate dropdown that made "Change project" appear broken.
