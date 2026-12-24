@@ -158,11 +158,12 @@ function planEntryIcon(status: string) {
     <div class="flex flex-col gap-3 ps-1">
       <template v-for="seg in segments" :key="seg.key">
         <!-- grouped tool calls -->
-        <ToolGroup v-if="seg.kind === 'group'" :parts="seg.parts || []" />
+        <ToolGroup v-if="seg.kind === 'group'" class="part-in" :parts="seg.parts || []" />
 
         <!-- text -->
         <MarkdownView
           v-else-if="seg.part.type === 'text'"
+          class="part-in"
           :source="seg.part.text || ''"
           :normalize="normalize"
           :streaming="isActivePart(seg.part)"
@@ -171,7 +172,7 @@ function planEntryIcon(status: string) {
         <!-- thought -->
         <div
           v-else-if="seg.part.type === 'thought'"
-          class="rounded-xl border border-border/70 bg-panel2/35"
+          class="part-in rounded-xl border border-border/70 bg-panel2/35"
         >
           <button
             type="button"
@@ -203,12 +204,12 @@ function planEntryIcon(status: string) {
         </div>
 
         <!-- single tool -->
-        <ToolCallCard v-else-if="seg.part.type === 'tool'" :part="seg.part" />
+        <ToolCallCard v-else-if="seg.part.type === 'tool'" class="part-in" :part="seg.part" />
 
         <!-- plan -->
         <div
           v-else-if="seg.part.type === 'plan'"
-          class="rounded-xl border border-border bg-panel2/45 p-3"
+          class="part-in rounded-xl border border-border bg-panel2/45 p-3"
         >
           <div class="mb-2 flex items-center gap-2 text-xs font-semibold">
             <ListTodo class="h-4 w-4 text-accent" />
@@ -238,7 +239,7 @@ function planEntryIcon(status: string) {
         <!-- error -->
         <div
           v-else-if="seg.part.type === 'error'"
-          class="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2.5 text-xs leading-6 text-danger"
+          class="part-in flex items-start gap-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2.5 text-xs leading-6 text-danger"
           :dir="dirFor(seg.part.message || '')"
         >
           <CircleAlert class="mt-0.5 h-4 w-4 shrink-0" />

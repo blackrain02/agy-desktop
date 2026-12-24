@@ -282,13 +282,15 @@ async function openPath(path: string) {
 
 <template>
   <div
-    class="overflow-hidden"
-    :class="
+    class="tool-card relative overflow-hidden"
+    :class="[
       embedded
         ? 'rounded-lg border border-border/60 bg-panel2/25'
-        : 'rounded-xl border border-border bg-panel2/45'
-    "
+        : 'rounded-xl border border-border bg-panel2/45',
+      status === 'in_progress' ? 'tool-card-active' : '',
+    ]"
   >
+    <div v-if="status === 'in_progress'" class="tool-progress absolute inset-x-0 top-0 z-10 h-0.5"></div>
     <button
       type="button"
       class="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-panel2/70"
@@ -296,7 +298,13 @@ async function openPath(path: string) {
       @click="expanded = !expanded"
     >
       <span
-        class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-panel text-muted"
+        class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border bg-panel transition-colors duration-200"
+        :class="{
+          'border-accent/35 text-accent': status === 'in_progress',
+          'border-success/30 text-success': status === 'completed',
+          'border-danger/30 text-danger': status === 'failed' || status === 'error',
+          'border-border text-muted': status !== 'in_progress' && status !== 'completed' && status !== 'failed' && status !== 'error',
+        }"
       >
         <component :is="icon" class="h-3.5 w-3.5" />
       </span>
@@ -304,7 +312,7 @@ async function openPath(path: string) {
         <span class="flex items-center gap-2">
           <span class="truncate text-xs font-semibold text-text">{{ part.name || 'tool' }}</span>
           <span
-            class="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+            class="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors duration-200"
             :class="{
               'bg-accent-soft text-accent': status === 'in_progress',
               'bg-success/10 text-success': status === 'completed',

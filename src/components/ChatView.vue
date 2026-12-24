@@ -102,6 +102,12 @@ const activityLabel = computed(() => {
   return t('working')
 })
 
+const activityKey = computed(() => {
+  const tool = activeTool.value
+  if (!tool) return 'working'
+  return `tool:${tool.id || tool.toolCallId || tool.name || 'tool'}`
+})
+
 function scrollToBottom(smooth = false) {
   const el = scroller.value
   if (!el) return
@@ -275,18 +281,24 @@ function openFolder() {
           />
         </template>
 
-        <div v-if="running" class="mb-6 flex items-center gap-2.5 ps-1">
-          <div
-            class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-panel2/70 ring-1 ring-border"
-          >
-            <img :src="logoUrl" alt="agy" class="h-5 w-5 object-contain" />
+        <Transition name="activity">
+          <div v-if="running" class="mb-6 flex items-center gap-2.5 ps-1">
+            <div
+              class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-panel2/70 ring-1 ring-border"
+            >
+              <img :src="logoUrl" alt="agy" class="h-5 w-5 object-contain" />
+            </div>
+            <div class="dot-pulse flex shrink-0 items-center"><span></span><span></span><span></span></div>
+            <span class="min-w-0 flex-1 truncate text-xs text-muted">
+              <Transition name="fade" mode="out-in">
+                <span :key="activityKey" class="inline-block max-w-full truncate align-bottom">{{ activityLabel }}</span>
+              </Transition>
+            </span>
+            <span class="mono shrink-0 rounded-md border border-border bg-panel2/60 px-1.5 py-0.5 text-[10.5px] text-muted" dir="ltr">
+              {{ turnElapsedLabel }}
+            </span>
           </div>
-          <div class="dot-pulse flex shrink-0 items-center"><span></span><span></span><span></span></div>
-          <span class="min-w-0 flex-1 truncate text-xs text-muted">{{ activityLabel }}</span>
-          <span class="mono shrink-0 rounded-md border border-border bg-panel2/60 px-1.5 py-0.5 text-[10.5px] text-muted" dir="ltr">
-            {{ turnElapsedLabel }}
-          </span>
-        </div>
+        </Transition>
 
         <div class="mt-2 flex flex-wrap items-center gap-3 ps-1 text-[10.5px] text-muted">
           <span v-if="usageLine">{{ usageLine }}</span>

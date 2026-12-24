@@ -41,7 +41,8 @@ const toolNames = computed(() => {
 </script>
 
 <template>
-  <div class="overflow-hidden rounded-xl border border-border bg-panel2/45">
+  <div class="relative overflow-hidden rounded-xl border border-border bg-panel2/45 transition-colors duration-200">
+    <div v-if="runningCount > 0" class="tool-progress absolute inset-x-0 top-0 z-10 h-0.5"></div>
     <button
       type="button"
       class="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-panel2/70"
@@ -60,21 +61,21 @@ const toolNames = computed(() => {
           </span>
           <span
             v-if="runningCount > 0"
-            class="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent"
+            class="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent transition-colors duration-200"
           >
             <LoaderCircle class="spin h-2.5 w-2.5" />
             {{ t('toolGroupRunning', { count: runningCount }) }}
           </span>
           <span
             v-if="completedCount > 0"
-            class="inline-flex items-center gap-1 rounded-md bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success"
+            class="inline-flex items-center gap-1 rounded-md bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success transition-colors duration-200"
           >
             <CircleCheck class="h-2.5 w-2.5" />
             {{ t('toolGroupCompleted', { count: completedCount }) }}
           </span>
           <span
             v-if="failedCount > 0"
-            class="inline-flex items-center gap-1 rounded-md bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger"
+            class="inline-flex items-center gap-1 rounded-md bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger transition-colors duration-200"
           >
             <CircleX class="h-2.5 w-2.5" />
             {{ t('toolGroupFailed', { count: failedCount }) }}
@@ -101,7 +102,7 @@ const toolNames = computed(() => {
       v-if="expanded"
       class="reveal flex flex-col gap-1.5 border-t border-border/70 bg-panel/30 p-2"
     >
-      <ToolCallCard v-for="p in parts" :key="p.id || p.toolCallId" :part="p" embedded />
+      <ToolCallCard v-for="p in parts" :key="p.id || p.toolCallId" class="part-in" :part="p" embedded />
     </div>
   </div>
 </template>

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.4 — 2026-12-24
+
+- Added transitions specifically for live agent work: agent text, thought, plan, error and tool call/group blocks animate in as they arrive; the working activity row slides/fades in and out; the active tool label cross-fades when switching tools; running tool cards and tool groups get an animated progress shimmer, smooth status/icon color transitions and a subtle active outline.
+
 ## v0.3.3 — 2026-12-24
 
 - Fixed the composer showing the Stop button beside Send while a turn is running: Stop now replaces Send in the same slot as an icon-only button (same size), and pressing Enter still queues a message while running.

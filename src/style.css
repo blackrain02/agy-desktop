@@ -572,6 +572,60 @@ input {
     stroke 0.25s ease;
 }
 
+/* chat parts (agent text, tool calls, thoughts, plans) entering as they stream */
+.part-in {
+  animation: part-in 0.2s ease both;
+}
+@keyframes part-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* running agent activity row */
+.activity-enter-active,
+.activity-leave-active {
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+.activity-enter-from,
+.activity-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+/* live tool/group activity shimmer bar */
+.tool-progress {
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 200% 100%;
+  animation: tool-progress 1.4s linear infinite;
+  opacity: 0.9;
+}
+@keyframes tool-progress {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.tool-card {
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.25s ease,
+    background-color 0.2s ease;
+}
+.tool-card-active {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
