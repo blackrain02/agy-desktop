@@ -21,6 +21,9 @@ uuid = { version = "1", features = ["v4"] }
 tao = "0.38"
 wry = "0.58"
 
+[build-dependencies]
+winresource = "0.1"
+
 [profile.release]
 opt-level = "s"
 lto = "thin"

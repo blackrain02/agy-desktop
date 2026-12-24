@@ -62,6 +62,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/fs/read", get(fs_read))
         .route("/api/fs/raw", get(fs_raw))
         .route("/api/files", get(project_files))
+        .route("/api/skills", get(project_skills))
         .route("/api/open", post(open_path))
         .route("/api/open-url", post(open_url))
         .route("/api/login/open", post(open_login))
@@ -338,6 +339,15 @@ async fn project_files(
     let query = q.get("q").map(String::as_str).unwrap_or("");
     let files = state.project_files(cwd, query).await?;
     Ok(Json(json!({"files": files})))
+}
+
+async fn project_skills(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let cwd = q.get("cwd").map(String::as_str).unwrap_or("");
+    let skills = state.list_skills(cwd).await?;
+    Ok(Json(json!({"skills": skills})))
 }
 
 async fn open_path(

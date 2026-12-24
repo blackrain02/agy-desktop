@@ -82,6 +82,8 @@ export const sortedSessions = computed(() =>
 
 export const running = computed(() => snapshot.value?.running ?? false)
 
+export const cachedCommands = ref<{ name: string; description: string; input?: any }[]>([])
+
 export const runningSessions = ref<Record<string, boolean>>({})
 
 export function setSessionRunning(id: string, on: boolean) {
@@ -201,6 +203,7 @@ export async function loadSession(sessionId: string) {
     const snap = await api.post<Snapshot>('/api/sessions/load', { cwd, sessionId })
     snapshot.value = snap
     setSessionRunning(snap.sessionId, !!snap.running)
+    if (snap.commands?.length) cachedCommands.value = snap.commands
     if (snap.model) draftModel.value = snap.model
     if (snap.mode) draftMode.value = snap.mode
     if (snap.thoughtLevel) draftThought.value = snap.thoughtLevel
@@ -227,6 +230,7 @@ export async function ensureSession(): Promise<string> {
     })
     snapshot.value = snap
     if (snap.models?.length) availableModels.value = snap.models
+    if (snap.commands?.length) cachedCommands.value = snap.commands
     refreshSessions()
     return snap.sessionId
   } finally {
@@ -334,6 +338,7 @@ export async function patchConfig(patch: Partial<Config> | Record<string, any>):
 
 export async function selectProject(path: string) {
   await patchConfig({ activeProject: path })
+  cachedCommands.value = []
   startNewDraft()
   sessions.value = []
   refreshSessions()
@@ -343,6 +348,7 @@ export async function selectProject(path: string) {
 export async function addProject(path: string) {
   const cfg = config.value
   if (!cfg) return
+  cachedCommands.value = []
   const projects = cfg.projects.includes(path) ? cfg.projects : [...cfg.projects, path]
   await patchConfig({ projects, activeProject: path })
   startNewDraft()
@@ -573,6 +579,13 @@ async function handleEvent(ev: any) {
   switch (ev.type) {
     case 'session/update':
       if (snap && ev.sessionId === snap.sessionId) applyUpdate(snap, ev.update)
+      if (
+        ev.update?.sessionUpdate === 'available_commands_update' &&
+        Array.isArray(ev.update.availableCommands) &&
+        ev.update.availableCommands.length
+      ) {
+        cachedCommands.value = ev.update.availableCommands
+      }
       break
     case 'session/user_message': {
       if (snap && ev.sessionId === snap.sessionId && ev.message) {

@@ -9,12 +9,14 @@ import {
   AtSign,
   CornerDownLeft,
   LoaderCircle,
+  Sparkles,
 } from 'lucide-vue-next'
 import type { Attachment } from '../lib/types'
 import { api } from '../lib/api'
 import { uid } from '../lib/reducer'
 import {
   activeProject,
+  cachedCommands,
   creating,
   focusTick,
   loadingSession,
@@ -45,10 +47,15 @@ const atStart = ref(0)
 const atCursor = ref(0)
 const atIndex = ref(0)
 const atFiles = ref<string[]>([])
+const atSkills = ref<{ name: string; description?: string; source?: string; path?: string }[]>([])
 let atTimer: ReturnType<typeof setTimeout> | null = null
 let atSeq = 0
 
-const commands = computed(() => snapshot.value?.commands || [])
+const commands = computed(() => {
+  const snap = snapshot.value?.commands
+  if (snap && snap.length) return snap
+  return cachedCommands.value
+})
 
 const filteredCommands = computed(() => {
   const q = slashQuery.value.toLowerCase()
@@ -62,7 +69,39 @@ const filteredCommands = computed(() => {
     .slice(0, 12)
 })
 
-const filteredFiles = computed(() => atFiles.value.slice(0, 8))
+interface AtEntry {
+  kind: 'skill' | 'file'
+  key: string
+  label: string
+  description?: string
+  name: string
+}
+
+const atEntries = computed<AtEntry[]>(() => {
+  const q = atQuery.value.trim().toLowerCase()
+  const skills = atSkills.value
+    .filter(
+      (s) =>
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        (s.description || '').toLowerCase().includes(q),
+    )
+    .slice(0, 6)
+    .map((s) => ({
+      kind: 'skill' as const,
+      key: `skill:${s.name}`,
+      label: s.name,
+      description: s.description || '',
+      name: s.name,
+    }))
+  const files = atFiles.value.slice(0, 8).map((f) => ({
+    kind: 'file' as const,
+    key: `file:${f}`,
+    label: f,
+    name: f,
+  }))
+  return [...skills, ...files]
+})
 
 function adjustHeight() {
   const el = textarea.value
@@ -120,12 +159,18 @@ function detectAt() {
     const cwd = activeProject.value
     if (!cwd) return
     try {
-      const res = await api.get(
-        `/api/files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`,
-      )
-      if (seq === atSeq) atFiles.value = Array.isArray(res.files) ? res.files : []
+      const [filesRes, skillsRes] = await Promise.all([
+        api.get(`/api/files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`),
+        api.get(`/api/skills?cwd=${encodeURIComponent(cwd)}`),
+      ])
+      if (seq === atSeq) {
+        atFiles.value = Array.isArray(filesRes.files) ? filesRes.files : []
+        atSkills.value = Array.isArray(skillsRes.skills) ? skillsRes.skills : []
+      }
     } catch {
-      if (seq === atSeq) atFiles.value = []
+      if (seq === atSeq) {
+        atFiles.value = []
+      }
     }
   }, 130)
 }
@@ -161,6 +206,36 @@ function chooseFile(path: string) {
   })
 }
 
+function chooseSkill(name: string) {
+  const before = text.value.slice(0, atStart.value)
+  const after = text.value.slice(atCursor.value)
+  const command = `/${name} `
+  // Slash commands/skills in agy are expanded when they start the message.
+  let next: string
+  if (!before.trim()) {
+    next = command + after.replace(/^\s+/, '')
+  } else if (before.trimStart().startsWith('/')) {
+    next = before + command + after
+  } else {
+    next = command + `${before.trim()} ${after.trimStart()}`.trimEnd()
+  }
+  if (next && !next.endsWith(' ')) next += ' '
+  text.value = next
+  atOpen.value = false
+  nextTick(() => {
+    adjustHeight()
+    textarea.value?.focus()
+    const pos = next.length
+    textarea.value?.setSelectionRange(pos, pos)
+  })
+}
+
+function chooseEntry(entry: AtEntry | undefined) {
+  if (!entry) return
+  if (entry.kind === 'skill') chooseSkill(entry.name)
+  else chooseFile(entry.name)
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (e.isComposing || composing.value) return
   if (slashOpen.value) {
@@ -187,7 +262,7 @@ function onKeydown(e: KeyboardEvent) {
     }
   }
   if (atOpen.value) {
-    const n = filteredFiles.value.length
+    const n = atEntries.value.length
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (n) atIndex.value = (atIndex.value + 1) % n
@@ -200,7 +275,7 @@ function onKeydown(e: KeyboardEvent) {
     }
     if ((e.key === 'Enter' || e.key === 'Tab') && n) {
       e.preventDefault()
-      chooseFile(filteredFiles.value[atIndex.value])
+      chooseEntry(atEntries.value[atIndex.value])
       return
     }
     if (e.key === 'Escape') {
@@ -379,7 +454,7 @@ const canSend = computed(
         </div>
       </Transition>
 
-      <!-- @ file suggestions -->
+      <!-- @ skill + file suggestions -->
       <Transition name="fade">
         <div
           v-if="atOpen"
@@ -387,23 +462,29 @@ const canSend = computed(
         >
           <div class="flex items-center gap-1.5 border-b border-border/70 px-3 py-2 text-[10.5px] font-medium text-muted">
             <AtSign class="h-3 w-3 text-accent" />
-            {{ t('files') }}
+            {{ atEntries.some((e) => e.kind === 'skill') ? t('skillsAndFiles') : t('files') }}
           </div>
           <div class="max-h-64 overflow-y-auto p-1.5">
-            <div v-if="filteredFiles.length === 0" class="px-3 py-3 text-center text-xs text-muted">
+            <div v-if="atEntries.length === 0" class="px-3 py-3 text-center text-xs text-muted">
               {{ t('noFiles') }}
             </div>
             <button
-              v-for="(file, idx) in filteredFiles"
-              :key="file"
+              v-for="(entry, idx) in atEntries"
+              :key="entry.key"
               type="button"
               class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start transition-colors hover:bg-panel2"
               :class="idx === atIndex ? 'bg-accent-soft' : ''"
               @mouseenter="atIndex = idx"
-              @mousedown.prevent="chooseFile(file)"
+              @mousedown.prevent="chooseEntry(entry)"
             >
-              <FileText class="h-3.5 w-3.5 shrink-0 text-muted" />
-              <span class="mono min-w-0 flex-1 truncate text-[11px] text-text/90" dir="ltr">{{ file }}</span>
+              <Sparkles v-if="entry.kind === 'skill'" class="h-3.5 w-3.5 shrink-0 text-accent" />
+              <FileText v-else class="h-3.5 w-3.5 shrink-0 text-muted" />
+              <template v-if="entry.kind === 'skill'">
+                <span class="mono shrink-0 text-[11px] font-semibold text-accent" dir="ltr">{{ entry.label }}</span>
+                <span class="min-w-0 flex-1 truncate text-[10.5px] text-muted">{{ entry.description }}</span>
+                <span class="shrink-0 rounded bg-panel2 px-1.5 py-0.5 text-[9.5px] text-muted">{{ t('skill') }}</span>
+              </template>
+              <span v-else class="mono min-w-0 flex-1 truncate text-[11px] text-text/90" dir="ltr">{{ entry.label }}</span>
             </button>
           </div>
         </div>

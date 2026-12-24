@@ -1031,6 +1031,52 @@ impl AppState {
         Ok(out)
     }
 
+    pub async fn list_skills(&self, cwd: &str) -> Result<Vec<Value>, String> {
+        use std::collections::HashSet;
+        let mut roots: Vec<(String, &str)> = vec![
+            (format!("{cwd}/.agents/skills"), "project"),
+            (format!("{cwd}/.claude/skills"), "project"),
+            (format!("{cwd}/.ai/skills"), "project"),
+        ];
+        let global = format!("{}/.gemini/antigravity-cli/skills", self.home.trim_end_matches('/'));
+        roots.push((global, "global"));
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut out: Vec<Value> = Vec::new();
+        for (dir, source) in roots {
+            let host = wsl::to_host_path(&self.distro, &dir);
+            let Ok(rd) = std::fs::read_dir(&host) else { continue };
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let skill_md = path.join("SKILL.md");
+                let Ok(text) = std::fs::read_to_string(&skill_md) else { continue };
+                let dir_name = entry.file_name().to_string_lossy().to_string();
+                let (fm_name, fm_desc) = parse_skill_frontmatter(&text);
+                let name = fm_name
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| dir_name.clone());
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                out.push(json!({
+                    "name": name,
+                    "description": fm_desc.unwrap_or_default(),
+                    "source": source,
+                    "path": format!("{dir}/{dir_name}/SKILL.md"),
+                }));
+            }
+        }
+        out.sort_by(|a, b| {
+            a.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .cmp(b.get("name").and_then(Value::as_str).unwrap_or(""))
+        });
+        Ok(out)
+    }
+
     pub async fn open_path(&self, path: &str) -> Result<(), String> {
         wsl::open_in_host(&self.distro, path)
     }
@@ -1063,6 +1109,61 @@ impl AppState {
         *self.status_cache.lock().await = None;
         Ok(json!({"code": out.code, "stdout": out.stdout, "stderr": out.stderr}))
     }
+}
+
+fn parse_skill_frontmatter(text: &str) -> (Option<String>, Option<String>) {
+    let mut name: Option<String> = None;
+    let mut description: Option<String> = None;
+    let mut lines = text.lines().peekable();
+    let first = lines.next().unwrap_or("").trim();
+    if first != "---" {
+        return (name, description);
+    }
+    let mut current_key: Option<String> = None;
+    let mut buffer: Vec<String> = Vec::new();
+    let flush = |key: &Option<String>,
+                 buf: &mut Vec<String>,
+                 name: &mut Option<String>,
+                 description: &mut Option<String>| {
+        if let Some(k) = key {
+            let joined = buf
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if k == "name" && !joined.is_empty() {
+                *name = Some(joined.trim_matches(|c| c == '\'' || c == '"').to_string());
+            } else if k == "description" && !joined.is_empty() {
+                *description =
+                    Some(joined.trim_matches(|c| c == '\'' || c == '"').to_string());
+            }
+        }
+        buf.clear();
+    };
+    for line in lines {
+        if line.trim() == "---" {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("name:") {
+            flush(&current_key, &mut buffer, &mut name, &mut description);
+            current_key = Some("name".into());
+            buffer.push(rest.trim().to_string());
+        } else if let Some(rest) = line.strip_prefix("description:") {
+            flush(&current_key, &mut buffer, &mut name, &mut description);
+            current_key = Some("description".into());
+            let v = rest.trim();
+            if v != ">" && v != ">-" && v != "|" && v != "|-" && !v.is_empty() {
+                buffer.push(v.to_string());
+            }
+        } else if line.starts_with(' ') || line.starts_with('\t') {
+            if current_key.is_some() {
+                buffer.push(line.trim().to_string());
+            }
+        }
+    }
+    flush(&current_key, &mut buffer, &mut name, &mut description);
+    (name, description)
 }
 
 fn mime_for_path(path: &str) -> &'static str {

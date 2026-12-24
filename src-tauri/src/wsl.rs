@@ -255,7 +255,7 @@ pub fn list_project_files(distro: &str, cwd: &str) -> Result<Vec<String>, String
     {
         let script = r#"cd "$1" || exit 90
 if command -v rg >/dev/null 2>&1; then
-  rg --files --hidden -g '!.git/**' -g '!node_modules/**' -g '!vendor/**' -g '!dist/**' 2>/dev/null
+  rg --files --hidden --no-ignore -g '!.git/**' -g '!node_modules/**' -g '!vendor/**' -g '!dist/**' -g '!storage/**' 2>/dev/null
 else
   find . -type f -not -path './.git/*' -not -path './node_modules/*' -not -path './vendor/*' -not -path './dist/*' 2>/dev/null | sed 's|^\./||'
 fi"#;
@@ -278,6 +278,7 @@ fi"#;
             .args([
                 "--files",
                 "--hidden",
+                "--no-ignore",
                 "-g",
                 "!.git/**",
                 "-g",
@@ -286,6 +287,8 @@ fi"#;
                 "!vendor/**",
                 "-g",
                 "!dist/**",
+                "-g",
+                "!storage/**",
             ])
             .current_dir(cwd)
             .output();

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.1 — 2026-12-24
+
+- `@` mention menu now includes project/global skills (`.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`) alongside files; selecting a skill inserts its `/skill-name` command.
+- File suggestions now include git-ignored project files (such as skill files) via `--no-ignore`.
+- Slash-command suggestions are cached across sessions so they work in a new draft after opening any session.
+- Windows executable now embeds the Antigravity icon as a PE resource so Explorer, shortcuts and the taskbar show the proper icon.
+- Fixed inline-code bidi around parentheses/commas (`unicode-bidi: isolate`).
+- Sidebar: compact New Session + project switcher row; removed duplicated app name text.
+- Session running spinner in the sidebar and completion ding (toggle in Settings).
+
 ## v0.1.0 — 2026-12-24
 
 First public release.

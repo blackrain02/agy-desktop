@@ -39,7 +39,7 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **Sessions**: list, open with skeleton loader, fork, close, delete, pin to top, inline rename, search; background running spinner next to the session name and a completion ding (can be disabled in settings).
 - **Conversation**: streaming text and collapsible thoughts, tool call cards (collapsed by default, lazy and size-limited diffs/output, images in tool output), plan cards, error display, token usage.
 - **Permissions**: modal with allow once / allow always / reject / cancel, matching ACP permission options.
-- **Input**: attachments (images and text files), drag & drop, paste images, `@` project file suggestions, `/` slash commands from `agy`.
+- **Input**: attachments (images and text files), drag & drop, paste images, `/` slash commands from `agy`, and an `@` menu that lists **skills** (from `.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`) plus project files. Selecting a skill inserts `/skill-name` so agy runs it; selecting a file inserts its path.
 - **Persian writing quality**: modern Persian orthography rules appended to each new session via ACP `_meta` system prompt; conservative output normalizer for Arabic letters and ezafe hamza (skips code and URLs).
 - **agy control panel** in **Settings → agy**: login status, login/logout, usage/quota, **Update agy** button (`agy update` in WSL), and a console for `mcp list`, `plugin list`, `agents`, `conversations list`, etc.
 - **agy-switch integration** (button in the sidebar footer): saved accounts with Gemini/Claude quota bars, switch account (restarts agy workspaces), save current account, delete, refresh quota, and sign in with a new account.
