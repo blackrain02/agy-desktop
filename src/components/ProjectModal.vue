@@ -43,6 +43,7 @@ async function load(path?: string) {
 watch(projectModalOpen, (open) => {
   if (open) {
     const start = activeProject.value || status.value?.home || ''
+    pathInput.value = start
     load(start)
   }
 })

@@ -8,14 +8,12 @@ import {
   Search,
   RefreshCw,
   LogIn,
-  ExternalLink,
   Trash2,
   CircleAlert,
   Users,
   Pin,
   Pencil,
   LoaderCircle,
-  ChevronDown,
 } from 'lucide-vue-next'
 import {
   accountsOpen,
@@ -29,9 +27,7 @@ import {
   projectModalOpen,
   refreshSessions,
   refreshStatus,
-  removeProject,
   renameSession,
-  selectProject,
   sessionDisplayTitle,
   sessionsError,
   sessionsLoading,
@@ -46,7 +42,6 @@ import { formatTime, t } from '../lib/i18n'
 import logoUrl from '../assets/antigravity-logo.svg'
 
 const search = ref('')
-const projectMenu = ref(false)
 const editingId = ref<string | null>(null)
 const editTitle = ref('')
 
@@ -76,11 +71,6 @@ const ordered = computed(() => {
 })
 
 const activeId = computed(() => snapshot.value?.sessionId || '')
-
-function openProject(path: string) {
-  projectMenu.value = false
-  selectProject(path)
-}
 
 function startRename(s: { sessionId: string; title?: string }) {
   editingId.value = s.sessionId
@@ -148,68 +138,16 @@ async function removeSession(s: { sessionId: string; title?: string }) {
         <button
           type="button"
           class="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-border bg-panel2/60 px-2.5 py-2 text-start transition-colors hover:bg-panel2"
-          :title="activeProject"
-          @click="projectMenu = !projectMenu"
+          :title="t('changeProject')"
+          @click="projectModalOpen = true"
         >
           <FolderOpen class="h-3.5 w-3.5 shrink-0 text-accent" />
           <span class="min-w-0 flex-1 truncate text-[11px] font-semibold">{{
             basename(activeProject) || t('project')
           }}</span>
-          <ChevronDown
-            class="h-3 w-3 shrink-0 text-muted transition-transform"
-            :class="projectMenu ? 'rotate-180' : ''"
-          />
+          <ChevronDown class="h-3 w-3 shrink-0 text-muted" />
         </button>
       </div>
-      <Transition name="fade">
-        <div
-          v-if="projectMenu"
-          class="absolute start-3 end-3 top-full z-40 mt-1 rounded-xl border border-border bg-panel p-1.5 shadow-[var(--shadow)]"
-          @mouseleave="projectMenu = false"
-        >
-          <div
-            v-for="p in config?.projects || []"
-            :key="p"
-            class="group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-xs hover:bg-panel2"
-          >
-            <button
-              type="button"
-              class="min-w-0 flex-1 truncate text-start"
-              :class="p === activeProject ? 'text-accent font-medium' : ''"
-              dir="ltr"
-              @click="openProject(p)"
-            >
-              {{ p }}
-            </button>
-            <button
-              v-if="(config?.projects?.length || 0) > 1"
-              type="button"
-              class="rounded-md p-1 text-muted opacity-0 hover:bg-panel3 hover:text-danger group-hover:opacity-100"
-              :title="t('removeProject')"
-              @click.stop="removeProject(p)"
-            >
-              <Trash2 class="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div class="my-1 h-px bg-border" />
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs font-medium text-accent hover:bg-panel2"
-            @click="projectMenu = false; projectModalOpen = true"
-          >
-            <Plus class="h-3.5 w-3.5" />
-            {{ t('addProject') }}
-          </button>
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs text-muted hover:bg-panel2 hover:text-text"
-            @click="projectMenu = false; startNewDraft()"
-          >
-            <ExternalLink class="h-3.5 w-3.5" />
-            {{ t('changeProject') }}
-          </button>
-        </div>
-      </Transition>
     </div>
 
     <!-- sessions -->

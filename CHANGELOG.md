@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.2 — 2026-12-24
+
+- Project switcher button now opens the project/folder picker modal directly (choose an existing project, remove it, browse WSL folders or add a new project). Removed the intermediate dropdown that made "Change project" appear broken.
+
 ## v0.2.1 — 2026-12-24
 
 - **Native account hub**: the core of `agy-switch` is now implemented directly in the Rust backend (no Python script or `agy-switch` installation needed). Accounts list, switching (rewrites agy token files securely and restarts workspaces), saving the current account, deleting accounts, logout and quota refresh (runs `agy -p /usage` in an isolated temporary HOME per account) all work out of the box with only `agy` installed in WSL.
