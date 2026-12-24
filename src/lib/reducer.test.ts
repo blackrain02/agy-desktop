@@ -95,6 +95,8 @@ describe('session reducer', () => {
     expect(snap.commands).toHaveLength(1)
     expect(snap.usage.used).toBe(10)
     expect(snap.usage.turnUsage.inputTokens).toBe(5)
+    expect(snap.usage.used).toBe(10)
+    expect(snap.usage.size).toBe(100)
     expect(snap.thoughtLevel).toBe('low')
     expect(snap.mode).toBe('auto')
   })

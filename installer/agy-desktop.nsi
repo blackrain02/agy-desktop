@@ -1,5 +1,5 @@
 !define APP_NAME "agy desktop"
-!define APP_VERSION "0.3.0"
+!define APP_VERSION "0.3.1"
 !define APP_EXE "agy-desktop.exe"
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "..\bin\agy-desktop-setup-${APP_VERSION}.exe"

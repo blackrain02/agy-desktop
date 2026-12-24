@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1 — 2026-12-24
+
+- **Context usage meter**: shows how much of the model context window is used (ring indicator + percentage, e.g. `ctx 42%`) next to the model picker in the composer, with exact used/window token counts in the tooltip and amber/red warning colors near the limit. Data comes from ACP `usage_update` (`used` / `size`).
+
 ## v0.3.0 — 2026-12-24
 
 Major hardening and feature release covering all planned improvements:

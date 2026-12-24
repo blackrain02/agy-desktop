@@ -32,6 +32,7 @@ import {
 } from '../lib/store'
 import { t } from '../lib/i18n'
 import ModelPicker from './ModelPicker.vue'
+import ContextMeter from './ContextMeter.vue'
 
 const text = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
@@ -698,6 +699,7 @@ onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
               @change="onFileChange"
             />
             <ModelPicker />
+            <ContextMeter />
             <span class="hidden min-w-0 items-center gap-1 truncate text-[10.5px] text-muted/75 2xl:flex">
               <CornerDownLeft class="h-3 w-3 shrink-0" />
               {{ t('inputHint') }}
