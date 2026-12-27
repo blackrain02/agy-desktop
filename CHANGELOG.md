@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.6 — 2026-12-27
+
+- **Dev/browser mode fallback**: the custom title bar action strip (Settings, sidebar toggle, Accounts, status and command search pill) now renders outside WebView2 too; only the minimize/maximize/close controls are hidden without `window.ipc`.
+- **IPC origin boundary**: WebView IPC now requires the exact page origin or a slash-delimited path prefix instead of a loose string prefix.
+- **Context menu fixes**: Copy works in readonly inputs/textareas, and right-clicking inside the xterm terminal now offers Copy (from terminal selection), Paste (writes to the active PTY input) and Select all.
+
 ## v0.7.5 — 2026-12-27
 
 - **Session title fallback in header**: when `session/load` returns a snapshot without a title (common for sessions whose title only exists in `session/list`), the header now falls back to the sidebar session title and then the first user message instead of showing "New session".

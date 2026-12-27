@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, markRaw, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Plus, X, MessageSquarePlus, Terminal as TerminalIcon, Eraser, CircleStop } from 'lucide-vue-next'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -13,6 +13,7 @@ import {
 } from '../lib/store'
 import { apiToken } from '../lib/api'
 import { t } from '../lib/i18n'
+import { registerTerminalContext } from '../lib/terminalContext'
 
 interface TermTab {
   id: number
@@ -257,7 +258,28 @@ watch(activeId, () => {
   nextTick(() => fitActive())
 })
 
+function activeTerm() {
+  return active.value?.term || null
+}
+
+onMounted(() => {
+  registerTerminalContext({
+    hasSelection: () => !!activeTerm()?.hasSelection(),
+    getSelection: () => activeTerm()?.getSelection() || '',
+    clearSelection: () => activeTerm()?.clearSelection(),
+    selectAll: () => activeTerm()?.selectAll(),
+    paste: (text: string) => {
+      const term = activeTerm()
+      if (!term) return false
+      term.focus()
+      term.paste(text)
+      return true
+    },
+  })
+})
+
 onBeforeUnmount(() => {
+  registerTerminalContext(null)
   for (const tab of tabs.value) disposeTab(tab)
 })
 </script>

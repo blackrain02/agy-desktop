@@ -2,6 +2,7 @@
 import { markRaw, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ClipboardPaste, Copy, Scissors, TextCursorInput } from 'lucide-vue-next'
 import { copyText, toast } from '../lib/store'
+import { getTerminalContext, type TerminalContextApi } from '../lib/terminalContext'
 import { t } from '../lib/i18n'
 
 type ActionId = 'cut' | 'copy' | 'paste' | 'selectAll'
@@ -22,6 +23,7 @@ const menuEl = ref<HTMLElement | null>(null)
 
 let targetControl: TextControl | null = null
 let targetEditable: HTMLElement | null = null
+let targetTerminal: TerminalContextApi | null = null
 let selStart = 0
 let selEnd = 0
 let selectedText = ''
@@ -31,6 +33,7 @@ function close() {
   items.value = []
   targetControl = null
   targetEditable = null
+  targetTerminal = null
   selectedText = ''
 }
 
@@ -76,7 +79,7 @@ function buildMenu(control: TextControl | null, editable: HTMLElement | null, do
     selEnd = end
     selectedText = control.value.slice(start, end)
     const readOnly = control.readOnly || control.disabled
-    const canCopy = !readOnly && selectedText.length > 0 && !(control instanceof HTMLInputElement && control.type === 'password')
+    const canCopy = selectedText.length > 0 && !(control instanceof HTMLInputElement && control.type === 'password')
     if (canCopy) {
       menu.push({ id: 'copy', label: t('copy'), icon: markRaw(Copy) })
     }
@@ -110,6 +113,35 @@ function onContextMenu(e: MouseEvent) {
   e.preventDefault()
   const el = e.target instanceof Element ? e.target : null
   if (el?.closest('[data-app-context-menu]')) return
+  if (el?.closest('.xterm')) {
+    const terminal = getTerminalContext()
+    if (terminal) {
+      const selection = terminal.getSelection()
+      selectedText = selection
+      selStart = 0
+      selEnd = 0
+      const menu: MenuItem[] = []
+      if (selection.length > 0) {
+        menu.push({ id: 'copy', label: t('copy'), icon: markRaw(Copy) })
+      }
+      menu.push({ id: 'paste', label: t('paste'), icon: markRaw(ClipboardPaste) })
+      menu.push({ id: 'selectAll', label: t('selectAll'), icon: markRaw(TextCursorInput) })
+      targetTerminal = terminal
+      items.value = menu
+      x.value = e.clientX
+      y.value = e.clientY
+      open.value = true
+      nextTick(() => {
+        const rect = menuEl.value?.getBoundingClientRect()
+        if (!rect) return
+        const maxX = window.innerWidth - rect.width - 8
+        const maxY = window.innerHeight - rect.height - 8
+        if (x.value > maxX) x.value = Math.max(8, maxX)
+        if (y.value > maxY) y.value = Math.max(8, maxY)
+      })
+      return
+    }
+  }
   const control = textControlOf(el)
   const editable = control ? null : contentEditableOf(el)
   const docSelection = !control && !editable ? (window.getSelection()?.toString() || '') : window.getSelection()?.toString() || ''
@@ -180,6 +212,7 @@ async function doCut() {
 async function doPaste() {
   const control = targetControl
   const editable = targetEditable
+  const terminal = targetTerminal
   close()
   let text = ''
   try {
@@ -189,7 +222,9 @@ async function doPaste() {
     return
   }
   if (!text) return
-  if (control) {
+  if (terminal) {
+    terminal.paste(text)
+  } else if (control) {
     replaceInputSelection(control, text)
   } else if (editable) {
     editable.focus()
@@ -198,7 +233,9 @@ async function doPaste() {
 }
 
 function doSelectAll() {
-  if (targetControl) {
+  if (targetTerminal) {
+    targetTerminal.selectAll()
+  } else if (targetControl) {
     targetControl.focus()
     targetControl.select()
   } else if (targetEditable) {

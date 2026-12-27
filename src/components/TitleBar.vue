@@ -82,7 +82,6 @@ onBeforeUnmount(() => window.removeEventListener('agy-window-state', onWindowSta
 
 <template>
   <header
-    v-if="isDesktopShell"
     dir="ltr"
     class="titlebar relative flex h-10 shrink-0 select-none items-center border-b border-border/60"
     data-titlebar
@@ -157,7 +156,7 @@ onBeforeUnmount(() => window.removeEventListener('agy-window-state', onWindowSta
       </button>
     </div>
 
-    <div class="flex h-full shrink-0 items-center gap-1 pe-2" data-no-drag>
+    <div v-if="isDesktopShell" class="flex h-full shrink-0 items-center gap-1 pe-2" data-no-drag>
       <button
         type="button"
         class="titlebar-btn flex h-7 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel2 hover:text-text"

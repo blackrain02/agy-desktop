@@ -104,13 +104,15 @@ pub fn run(url: String, shutdown: impl FnOnce() + 'static, close_to_tray: std::s
     let nav_prefix = format!("{origin}/");
     let nav_origin = origin.clone();
     let ipc_origin = origin.clone();
+    let ipc_prefix = format!("{origin}/");
     let ipc_proxy = proxy.clone();
     let webview = WebViewBuilder::new()
         .with_url(&url)
         .with_default_context_menus(false)
         .with_browser_accelerator_keys(false)
         .with_ipc_handler(move |request| {
-            if !request.uri().to_string().starts_with(&ipc_origin) {
+            let uri = request.uri().to_string();
+            if uri != ipc_origin && !uri.starts_with(&ipc_prefix) {
                 return;
             }
             let event = match request.body().trim() {
