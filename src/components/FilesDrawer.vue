@@ -19,7 +19,11 @@ import {
   activeProject,
   filesHasUnsaved,
   filesOpen,
+  filesOpenFileRequest,
+  openFileInFilesDrawer,
+  refreshMcp,
   toast,
+  updateHostContext,
 } from '../lib/store'
 import { api, apiToken } from '../lib/api'
 import { t } from '../lib/i18n'
@@ -183,6 +187,9 @@ async function saveFile() {
   try {
     await api.post('/api/fs/write', { path: selectedPath.value, content: editingText.value })
     originalText.value = editingText.value
+    if (selectedPath.value.endsWith('/.mcp.json') || selectedPath.value.endsWith('/mcp.json')) {
+      void refreshMcp()
+    }
     toast(t('filesSaved'), 'success')
   } catch (e: any) {
     toast(e?.message || String(e), 'error')
@@ -212,8 +219,39 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+watch(filesOpenFileRequest, async (req) => {
+  if (!req) return
+  filesOpenFileRequest.value = null
+  if (dirty.value && !confirm(t('unsavedChangesConfirm'))) return
+  filesOpen.value = true
+  await nextTick()
+  await loadDir(rootPath.value)
+  await openFile(req)
+})
+
+watch([selectedPath, editingText, fileData], () => {
+  if (selectedPath.value && fileData.value) {
+    updateHostContext({
+      activeFile: {
+        path: selectedPath.value,
+        content: isText.value ? editingText.value : null,
+        mime: fileData.value.mime || '',
+      },
+    })
+  } else {
+    updateHostContext({ activeFile: null })
+  }
+})
+
 watch(filesOpen, (open) => {
   if (!open) filesHasUnsaved.value = false
+  updateHostContext(open && selectedPath.value && fileData.value ? {
+    activeFile: {
+      path: selectedPath.value,
+      content: isText.value ? editingText.value : null,
+      mime: fileData.value.mime || '',
+    },
+  } : { activeFile: null })
   if (open) {
     if (!currentPath.value || !currentPath.value.startsWith(rootPath.value)) {
       backToList()

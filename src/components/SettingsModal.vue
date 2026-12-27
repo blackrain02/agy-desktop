@@ -26,6 +26,7 @@ import {
   config,
   installAppUpdate,
   logout,
+  openFileInFilesDrawer,
   openLogin,
   patchConfig,
   refreshStatus,
@@ -61,6 +62,26 @@ const mcpName = ref('')
 const mcpType = ref('stdio')
 const mcpTarget = ref('')
 const mcpArgs = ref('')
+const mcpEnv = ref('')
+const mcpHeaders = ref('')
+const pluginTarget = ref('')
+const manageOutput = ref('')
+const cliActionBusy = ref('')
+const cliActionOutput = ref('')
+const convOlderThan = ref('')
+const convMinSize = ref('')
+const convKeepRecent = ref(0)
+const cliActions: { id: string; args: string[]; label: string }[] = [
+  { id: 'srv-status', args: ['server', 'status'], label: 'Server status' },
+  { id: 'srv-start', args: ['server', 'start'], label: 'Start server' },
+  { id: 'srv-stop', args: ['server', 'stop'], label: 'Stop server' },
+  { id: 'srv-restart', args: ['server', 'restart'], label: 'Restart server' },
+  { id: 'rc-status', args: ['remote-control', 'status'], label: 'Remote status' },
+  { id: 'rc-start', args: ['remote-control', 'start'], label: 'Remote start' },
+  { id: 'rc-stop', args: ['remote-control', 'stop'], label: 'Remote stop' },
+  { id: 'rc-pair', args: ['remote-control', 'pair'], label: 'Pair remote' },
+  { id: 'rc-unpair', args: ['remote-control', 'unpair'], label: 'Unpair remote' },
+]
 const cmd = ref('usage')
 const cmdOut = ref('')
 const cmdErr = ref('')
@@ -216,17 +237,47 @@ function splitSimpleArgs(input: string): string[] {
 }
 
 async function runManage(args: string[]) {
+  manageOutput.value = ''
   try {
     const res = await api.post('/api/cli', { args, cwd: activeProject.value })
+    manageOutput.value = [res.stdout, res.stderr]
+      .filter((x: any) => x && String(x).trim())
+      .join('\n')
+      .trim()
     if (res.code && res.code !== 0) {
       toast(String(res.stderr || res.stdout || 'command failed').trim(), 'error')
     } else {
       toast(t('saved'), 'success')
     }
   } catch (e: any) {
+    manageOutput.value = e?.message || String(e)
     toast(e?.message || String(e), 'error')
   }
   await loadManage()
+}
+
+async function runCliSection(kind: string, args: string[]) {
+  cliActionBusy.value = kind
+  try {
+    const res = await api.post('/api/cli', { args, cwd: activeProject.value })
+    const out = [res.stdout, res.stderr]
+      .filter((x: any) => x && String(x).trim())
+      .join('\n')
+      .trim()
+    cliActionOutput.value = `$ agy ${args.join(' ')}\n${out || '(no output)'}\n(exit ${res.code})`
+  } catch (e: any) {
+    cliActionOutput.value = e?.message || String(e)
+  } finally {
+    cliActionBusy.value = ''
+  }
+}
+
+function cleanConversationArgs(dryRun: boolean): string[] {
+  const args = ['conversations', 'clean', dryRun ? '--dry-run' : '-y']
+  if (convOlderThan.value.trim()) args.push('--older-than', convOlderThan.value.trim())
+  if (convMinSize.value.trim()) args.push('--min-size', convMinSize.value.trim())
+  if (Number(convKeepRecent.value) > 0) args.push('--keep-recent', String(Number(convKeepRecent.value)))
+  return args
 }
 
 async function toggleMcp(item: { name: string; status: string }) {
@@ -243,11 +294,41 @@ async function addMcp() {
   if (!name || !target) return
   const args = ['mcp', 'add']
   if (mcpType.value === 'http') args.push('--type', 'http')
+  for (const line of mcpEnv.value.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    args.push('--env', line)
+  }
+  for (const line of mcpHeaders.value.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    args.push('--header', line)
+  }
   args.push(name, target, ...splitSimpleArgs(mcpArgs.value))
   await runManage(args)
   mcpName.value = ''
   mcpTarget.value = ''
   mcpArgs.value = ''
+  mcpEnv.value = ''
+  mcpHeaders.value = ''
+}
+
+function openProjectMcpFile(item: { sourceFile?: string }) {
+  if (!item.sourceFile) return
+  settingsOpen.value = false
+  openFileInFilesDrawer(item.sourceFile)
+}
+
+async function installPlugin() {
+  const target = pluginTarget.value.trim()
+  if (!target) return
+  await runManage(['plugin', 'install', target])
+  pluginTarget.value = ''
+}
+async function importPlugins(source: string) {
+  await runManage(['plugin', 'import', source])
+}
+async function validatePlugin() {
+  const target = pluginTarget.value.trim()
+  const args = ['plugin', 'validate', '--strict', '--json']
+  if (target) args.push(target)
+  await runManage(args)
 }
 async function togglePlugin(p: any) {
   const name = p.name || p.id || ''
@@ -505,6 +586,39 @@ async function doLogout() {
                       <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('closeToTrayHint') }}</span>
                     </span>
                   </label>
+                  <label class="mb-3 flex max-w-lg cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <input v-model="form.sandboxEnabled" type="checkbox" class="mt-1 accent-[var(--accent)]" />
+                    <span>
+                      <span class="block text-xs font-medium">{{ t('sandboxEnabledLabel') }}</span>
+                      <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('sandboxEnabledHint') }}</span>
+                    </span>
+                  </label>
+                  <label class="mb-3 flex max-w-lg cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <input v-model="form.includeDefaultCustomizations" type="checkbox" class="mt-1 accent-[var(--accent)]" />
+                    <span>
+                      <span class="block text-xs font-medium">{{ t('includeDefaultsLabel') }}</span>
+                      <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('includeDefaultsHint') }}</span>
+                    </span>
+                  </label>
+                  <label class="mb-3 flex max-w-lg cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <input v-model="form.ideMcpEnabled" type="checkbox" class="mt-1 accent-[var(--accent)]" />
+                    <span>
+                      <span class="block text-xs font-medium">{{ t('ideMcpEnabledLabel') }}</span>
+                      <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('ideMcpEnabledHint') }}</span>
+                    </span>
+                  </label>
+                  <div class="mb-5 max-w-lg">
+                    <label class="mb-1.5 block text-xs font-medium">{{ t('extraDirsLabel') }}</label>
+                    <textarea
+                      :value="(form.extraDirs || []).join('\n')"
+                      rows="3"
+                      dir="ltr"
+                      class="mono w-full resize-none rounded-lg border border-border bg-panel2 px-3 py-2 text-[11px] leading-6 outline-none focus:border-accent/50"
+                      placeholder="/home/user/shared-lib"
+                      @input="form.extraDirs = ($event.target as HTMLTextAreaElement).value.split('\n').map((s) => s.trim()).filter(Boolean)"
+                    ></textarea>
+                    <p class="mt-1.5 text-[11px] leading-5 text-muted">{{ t('extraDirsHint') }}</p>
+                  </div>
                   <div class="mb-5 max-w-lg">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('queuedMessagesModeLabel') }}</label>
                     <select
@@ -888,6 +1002,14 @@ async function doLogout() {
                               Remove
                             </button>
                           </template>
+                          <button
+                            v-else-if="item.sourceFile"
+                            type="button"
+                            class="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-accent"
+                            @click="openProjectMcpFile(item)"
+                          >
+                            Edit .mcp.json
+                          </button>
                         </div>
                       </div>
                       <div class="rounded-lg border border-border/70 bg-panel p-2.5">
@@ -900,9 +1022,13 @@ async function doLogout() {
                           </select>
                           <input v-model="mcpTarget" placeholder="command or URL" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
                         </div>
-                        <div class="flex gap-2">
+                        <div class="mb-2 flex gap-2">
                           <input v-model="mcpArgs" placeholder="arguments (optional)" class="mono min-w-0 flex-1 rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
                           <button type="button" class="rounded-lg bg-accent px-3 py-1.5 text-[11px] font-semibold text-[#0b1020] hover:bg-accent-strong" @click="addMcp()">Add</button>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                          <textarea v-model="mcpEnv" rows="2" placeholder="Env lines: KEY=value" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[10.5px] outline-none" dir="ltr"></textarea>
+                          <textarea v-model="mcpHeaders" rows="2" placeholder="Header lines: Key: Value" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[10.5px] outline-none" dir="ltr"></textarea>
                         </div>
                       </div>
                     </template>
@@ -915,11 +1041,68 @@ async function doLogout() {
                         </button>
                         <button type="button" class="rounded-md border border-danger/30 px-1.5 py-0.5 text-[10px] text-danger hover:bg-danger-soft" @click="removePlugin(p)">Uninstall</button>
                       </div>
+                      <div class="mt-3 rounded-lg border border-border/70 bg-panel p-2.5">
+                        <div class="mb-1.5 text-[11px] font-medium text-muted">Install / validate plugin</div>
+                        <div class="mb-2 flex gap-2">
+                          <input v-model="pluginTarget" placeholder="plugin@marketplace, directory or URL" class="mono min-w-0 flex-1 rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
+                          <button type="button" class="rounded-lg bg-accent px-3 py-1.5 text-[11px] font-semibold text-[#0b1020] hover:bg-accent-strong" @click="installPlugin()">Install</button>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                          <button type="button" class="rounded-md border border-border px-2 py-1 text-[10.5px] text-muted hover:text-text" @click="importPlugins('gemini')">Import from Gemini</button>
+                          <button type="button" class="rounded-md border border-border px-2 py-1 text-[10.5px] text-muted hover:text-text" @click="importPlugins('claude')">Import from Claude</button>
+                          <button type="button" class="rounded-md border border-border px-2 py-1 text-[10.5px] text-muted hover:text-text" @click="validatePlugin()">Validate</button>
+                        </div>
+                      </div>
                     </template>
                     <template v-else>
                       <div v-if="agentItems.length === 0" class="py-2 text-[11px] text-muted">No custom agents found.</div>
                       <div v-for="a in agentItems" :key="a" class="mb-1 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11px] mono" dir="ltr">{{ a }}</div>
                     </template>
+                    <pre
+                      v-if="manageOutput"
+                      class="mono mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-code-bg p-2.5 text-[10.5px] leading-6 text-text/85"
+                      dir="ltr"
+                    >{{ manageOutput }}</pre>
+                  </div>
+
+                  <!-- CLI server & remote control -->
+                  <div class="mb-5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <div class="mb-2 text-xs font-semibold">CLI server & remote control</div>
+                    <div class="mb-2 flex flex-wrap gap-1.5">
+                      <button
+                        v-for="act in cliActions"
+                        :key="act.id"
+                        type="button"
+                        :disabled="!!cliActionBusy"
+                        class="inline-flex items-center gap-1 rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40"
+                        @click="runCliSection(act.id, act.args)"
+                      >
+                        <LoaderCircle v-if="cliActionBusy === act.id" class="spin h-3 w-3" />
+                        {{ act.label }}
+                      </button>
+                    </div>
+                    <pre
+                      v-if="cliActionOutput"
+                      class="mono max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-code-bg p-2.5 text-[10.5px] leading-6 text-text/85"
+                      dir="ltr"
+                    >{{ cliActionOutput }}</pre>
+                  </div>
+
+                  <!-- Conversation maintenance -->
+                  <div class="mb-5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <div class="mb-2 text-xs font-semibold">Conversations maintenance</div>
+                    <div class="mb-2 grid grid-cols-3 gap-2">
+                      <input v-model="convOlderThan" placeholder="older than (30d)" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
+                      <input v-model="convMinSize" placeholder="min size (50MB)" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
+                      <input v-model.number="convKeepRecent" type="number" min="0" placeholder="keep recent" class="mono rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none" dir="ltr" />
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('clean-preview', cleanConversationArgs(true))">Preview clean</button>
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-danger/30 bg-danger-soft px-2 py-1 text-[10.5px] text-danger hover:bg-danger/20 disabled:opacity-40" @click="runCliSection('clean-run', cleanConversationArgs(false))">Clean now</button>
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-preview', ['conversations', 'compact', '--dry-run'])">Preview compact</button>
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-run', ['conversations', 'compact', '-y'])">Compact now</button>
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-undo', ['conversations', 'compact', '--undo'])">Undo compact</button>
+                    </div>
                   </div>
 
                   <div>
@@ -997,7 +1180,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.5.5</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.6.0</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

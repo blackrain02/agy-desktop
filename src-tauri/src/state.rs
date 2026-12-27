@@ -18,6 +18,10 @@ pub struct Workspace {
     pub client: Arc<AcpClient>,
     pub agent: Option<String>,
     pub skip_perms: bool,
+    pub sandbox: bool,
+    pub extra_dirs: Vec<String>,
+    pub include_defaults: bool,
+    pub ide_port: u16,
 }
 
 #[derive(Clone)]
@@ -137,6 +141,8 @@ pub struct AppState {
     pub accounts_lock: Mutex<()>,
     pub terminal_cancels: Mutex<HashMap<String, (u32, Arc<AtomicBool>, String)>>,
     pub close_to_tray: Arc<AtomicBool>,
+    pub host_mcp_port: Mutex<Option<u16>>,
+    pub host_context: Mutex<Value>,
 }
 
 impl AppState {
@@ -176,6 +182,8 @@ impl AppState {
             accounts_lock: Mutex::new(()),
             terminal_cancels: Mutex::new(HashMap::new()),
             close_to_tray: Arc::new(AtomicBool::new(close_to_tray_initial)),
+            host_mcp_port: Mutex::new(None),
+            host_context: Mutex::new(json!({})),
             api_token: std::env::var("AGY_DESKTOP_TOKEN")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
@@ -207,11 +215,30 @@ impl AppState {
         let cfg = self.config.lock().await.clone();
         let agent = cfg.agent.clone().filter(|s| !s.is_empty());
         let skip = cfg.dangerously_skip_permissions;
+        let sandbox = cfg.sandbox_enabled;
+        let extra_dirs: Vec<String> = cfg
+            .extra_dirs
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let include_defaults = cfg.include_default_customizations;
+        let ide_port = if cfg.ide_mcp_enabled {
+            self.ensure_host_mcp_port().await?
+        } else {
+            0
+        };
         let mut stale: Option<Arc<Workspace>> = None;
         {
             let maps = self.workspaces.lock().await;
             if let Some(ws) = maps.get(cwd) {
-                if ws.agent == agent && ws.skip_perms == skip {
+                if ws.agent == agent
+                    && ws.skip_perms == skip
+                    && ws.sandbox == sandbox
+                    && ws.extra_dirs == extra_dirs
+                    && ws.include_defaults == include_defaults
+                    && ws.ide_port == ide_port
+                {
                     return Ok(ws.clone());
                 }
                 stale = Some(ws.clone());
@@ -228,6 +255,20 @@ impl AppState {
         let mut extra: Vec<String> = vec!["--process-per-session".to_string()];
         if skip {
             extra.push("--dangerously-skip-permissions".into());
+        }
+        if sandbox {
+            extra.push("--sandbox".into());
+        }
+        for dir in &extra_dirs {
+            extra.push("--add-dir".into());
+            extra.push(dir.clone());
+        }
+        if !include_defaults {
+            extra.push("--include-default-customizations=false".into());
+        }
+        if ide_port > 0 {
+            extra.push("--ide-mcp-port".into());
+            extra.push(ide_port.to_string());
         }
         if let Some(a) = &agent {
             extra.push("--agent".into());
@@ -342,6 +383,10 @@ impl AppState {
             client,
             agent,
             skip_perms: skip,
+            sandbox,
+            extra_dirs,
+            include_defaults,
+            ide_port,
         });
         self.workspaces.lock().await.insert(cwd.to_string(), ws.clone());
         self.emit(json!({"type": "agy/status", "cwd": cwd, "status": "ready"}));
@@ -1044,6 +1089,8 @@ impl AppState {
             "agents",
             "agent",
             "conversations",
+            "server",
+            "remote-control",
             "models",
             "usage",
             "changelog",

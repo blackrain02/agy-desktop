@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contextUsage, formatDuration, formatTokens, usageTotal } from './context'
+import { contextUsage, formatDuration, formatTokens, tokensPerSecond, usageTotal } from './context'
 
 describe('context usage', () => {
   it('computes rounded percentage from used and size', () => {
@@ -34,5 +34,11 @@ describe('context usage', () => {
     expect(usageTotal({ totalTokens: 1000, cachedReadTokens: 900 })).toBe(100)
     expect(usageTotal({ inputTokens: 10, outputTokens: 5, totalTokens: 18 })).toBe(15)
     expect(usageTotal(null)).toBe(0)
+  })
+
+  it('computes tokens per second', () => {
+    expect(tokensPerSecond(2303, 1000)).toBeCloseTo(2303)
+    expect(tokensPerSecond(0, 1000)).toBe(0)
+    expect(tokensPerSecond(100, 0)).toBe(0)
   })
 })

@@ -23,6 +23,7 @@ import {
   refreshGitStatus,
   sendPrompt,
   toast,
+  updateHostContext,
 } from '../lib/store'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
@@ -337,6 +338,28 @@ function close() {
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && changesOpen.value) close()
 }
+
+watch(
+  [comments, gitStatus],
+  () => {
+    const list: { path: string; side: string; line: number; text: string }[] = []
+    for (const [path, arr] of Object.entries(comments.value)) {
+      for (const c of arr) list.push({ path, side: c.side, line: c.line, text: c.text })
+    }
+    updateHostContext({
+      diffComments: list,
+      changedFiles: gitStatus.value?.isRepo
+        ? {
+            branch: gitStatus.value.branch || '',
+            staged: gitStatus.value.staged || [],
+            unstaged: gitStatus.value.unstaged || [],
+            untracked: gitStatus.value.untracked || [],
+          }
+        : null,
+    })
+  },
+  { deep: true },
+)
 
 watch(changesOpen, (open) => {
   if (open) refresh()

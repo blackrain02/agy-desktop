@@ -67,6 +67,14 @@ pub struct Config {
     pub queued_messages: String,
     #[serde(default)]
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub sandbox_enabled: bool,
+    #[serde(default)]
+    pub extra_dirs: Vec<String>,
+    #[serde(default = "default_true")]
+    pub include_default_customizations: bool,
+    #[serde(default = "default_true")]
+    pub ide_mcp_enabled: bool,
 }
 
 fn default_queued_messages() -> String {
@@ -131,6 +139,10 @@ impl Default for Config {
             voice_push_to_talk: false,
             queued_messages: default_queued_messages(),
             close_to_tray: false,
+            sandbox_enabled: false,
+            extra_dirs: Vec::new(),
+            include_default_customizations: true,
+            ide_mcp_enabled: true,
         }
     }
 }
@@ -224,6 +236,24 @@ impl Config {
         }
         if let Some(v) = patch.get("closeToTray").and_then(Value::as_bool) {
             self.close_to_tray = v;
+        }
+        if let Some(v) = patch.get("sandboxEnabled").and_then(Value::as_bool) {
+            self.sandbox_enabled = v;
+        }
+        if let Some(arr) = patch.get("extraDirs").and_then(Value::as_array) {
+            self.extra_dirs = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(v) = patch.get("includeDefaultCustomizations").and_then(Value::as_bool) {
+            self.include_default_customizations = v;
+        }
+        if let Some(v) = patch.get("ideMcpEnabled").and_then(Value::as_bool) {
+            self.ide_mcp_enabled = v;
         }
         if let Some(v) = patch.get("queuedMessages").and_then(Value::as_str) {
             self.queued_messages = match v {

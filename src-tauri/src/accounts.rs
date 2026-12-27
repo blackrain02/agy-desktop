@@ -581,7 +581,7 @@ mkdir -p "$tmp/.gemini/antigravity-cli"
 cp "$src" "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
 chmod 600 "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
 set +e
-HOME="$tmp" timeout 20 "$agy" -p /usage --output-format json
+HOME="$tmp" timeout 20 "$agy" usage --json
 status=$?
 set -e
 refreshed="$tmp/.gemini/antigravity-cli/antigravity-oauth-token"

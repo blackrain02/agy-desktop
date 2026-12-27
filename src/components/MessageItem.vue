@@ -11,12 +11,13 @@ import {
   ListTodo,
   Clock,
   Cpu,
+  Gauge,
 } from 'lucide-vue-next'
 import type { Message } from '../lib/types'
 import { formatTime, t } from '../lib/i18n'
 import { config } from '../lib/store'
 import { textDir } from '../lib/bidi'
-import { formatDuration, formatTokens, usageTotal } from '../lib/context'
+import { formatDuration, formatTokens, tokensPerSecond, usageTotal } from '../lib/context'
 import logoUrl from '../assets/antigravity-logo.svg'
 import MarkdownView from './MarkdownView.vue'
 import ToolCallCard from './ToolCallCard.vue'
@@ -108,9 +109,12 @@ const turnStats = computed(() => {
         cached: formatTokens(Number(usage.cachedReadTokens || 0)),
       })
     : ''
+  const durationMs = typeof msg.durationMs === 'number' ? msg.durationMs : 0
+  const rate = tokensPerSecond(total, durationMs)
   return {
     duration,
     tokens: total > 0 ? formatTokens(total) : '',
+    rate: rate > 0 ? formatTokens(Math.round(rate)) : '',
     breakdown,
   }
 })
@@ -285,6 +289,10 @@ function planEntryIcon(status: string) {
       >
         <Cpu class="h-3 w-3" />
         {{ turnStats.tokens }} {{ t('tokens') }}
+      </span>
+      <span v-if="turnStats.rate" class="inline-flex items-center gap-1">
+        <Gauge class="h-3 w-3" />
+        {{ t('tokensPerSecond', { rate: turnStats.rate }) }}
       </span>
     </div>
   </div>

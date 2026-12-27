@@ -5,6 +5,7 @@ mod acp;
 mod config;
 mod git;
 mod gui;
+mod host_mcp;
 mod mcp;
 mod server;
 mod session;

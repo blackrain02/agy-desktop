@@ -63,6 +63,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/voice/stop", post(voice_stop))
         .route("/api/voice/cancel", post(voice_cancel))
         .route("/api/voice/devices", get(voice_devices))
+        .route("/api/host/context", post(host_context))
+        .route("/api/workspace/context", get(workspace_context))
         .route("/api/app/update/check", post(app_update_check))
         .route("/api/app/update/install", post(app_update_install))
         .route("/api/notify", post(notify))
@@ -95,6 +97,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/accounts/refresh", post(refresh_accounts))
         .route("/api/accounts/logout", post(logout_account))
         .route("/ws", get(ws_handler))
+        .route("/ws/terminal", get(terminal_ws_handler))
         .fallback(static_handler)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
@@ -102,9 +105,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 }
 
 fn query_token_allowed(path: &str) -> bool {
-    // Query-string tokens are only accepted for the WebSocket and raw file/image endpoints
-    // (iframes/images cannot send Authorization headers).
-    path == "/ws" || path == "/api/fs/raw"
+    // Query-string tokens are only accepted for WebSocket and raw file/image endpoints
+    // (iframes/images/WebSockets cannot send Authorization headers).
+    path == "/ws" || path.starts_with("/ws/") || path == "/api/fs/raw"
 }
 
 fn token_eq(a: &str, b: &str) -> bool {
@@ -141,6 +144,7 @@ mod tests {
     #[test]
     fn query_tokens_only_allowed_for_ws_and_raw() {
         assert!(query_token_allowed("/ws"));
+        assert!(query_token_allowed("/ws/terminal"));
         assert!(query_token_allowed("/api/fs/raw"));
         assert!(!query_token_allowed("/api/config"));
         assert!(!query_token_allowed("/api/fs/write"));
@@ -265,6 +269,19 @@ async fn list_sessions(
         .unwrap_or_else(|| state.home.clone());
     let sessions = state.list_sessions(&cwd).await?;
     Ok(Json(json!({"sessions": sessions})))
+}
+
+async fn host_context(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    state.update_host_context(body).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn workspace_context(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let cwd = q.get("cwd").map(String::as_str).unwrap_or("");
+    Ok(Json(state.workspace_context(cwd).await))
 }
 
 async fn search_sessions(
@@ -705,6 +722,25 @@ async fn logout_account(State(state): State<Arc<AppState>>) -> ApiResult {
 async fn logout(State(state): State<Arc<AppState>>) -> ApiResult {
     let out = state.logout().await?;
     Ok(Json(out))
+}
+
+async fn terminal_ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let cwd = q.get("cwd").cloned().unwrap_or_default();
+    let cols = q
+        .get("cols")
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(120)
+        .clamp(20, 400);
+    let rows = q
+        .get("rows")
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(30)
+        .clamp(2, 200);
+    ws.on_upgrade(move |socket| crate::terminal::run_terminal_pty_ws(state, socket, cwd, cols, rows))
 }
 
 async fn ws_handler(

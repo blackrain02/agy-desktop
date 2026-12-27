@@ -1,6 +1,10 @@
 use crate::state::AppState;
 use crate::wsl;
+use axum::extract::ws::{Message, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde_json::{json, Value};
+use std::io::{Read, Write};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -154,6 +158,149 @@ exit $?
             Ok(json!({"ok": true, "cancelled": false}))
         }
     }
+}
+
+pub async fn run_terminal_pty_ws(
+    state: Arc<AppState>,
+    socket: WebSocket,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+) {
+    let cwd = if cwd.trim().is_empty() {
+        let cfg = state.config.lock().await;
+        cfg.active_project
+            .clone()
+            .unwrap_or_else(|| state.home.clone())
+    } else {
+        cwd.trim().to_string()
+    };
+    let pty_system = native_pty_system();
+    let pair = match pty_system.openpty(PtySize {
+        rows: rows.max(2),
+        cols: cols.max(20),
+        pixel_width: 0,
+        pixel_height: 0,
+    }) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = socket;
+            eprintln!("pty open failed: {e}");
+            return;
+        }
+    };
+    #[cfg(windows)]
+    let cmd = {
+        let mut c = CommandBuilder::new("wsl.exe");
+        c.arg("-d");
+        c.arg(&state.distro);
+        c.arg("-e");
+        c.arg("bash");
+        c.arg("-lc");
+        c.arg(r#"cd "$1" || exit 90; exec bash -l"#);
+        c.arg("bash");
+        c.arg(&cwd);
+        c
+    };
+    #[cfg(not(windows))]
+    let cmd = {
+        let _ = &state.distro;
+        let mut c = CommandBuilder::new("bash");
+        c.arg("-lc");
+        c.arg(r#"cd "$1" || exit 90; exec bash -l"#);
+        c.arg("bash");
+        c.arg(&cwd);
+        c
+    };
+    let mut child = match pair.slave.spawn_command(cmd) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = socket;
+            eprintln!("pty spawn failed: {e}");
+            return;
+        }
+    };
+    drop(pair.slave);
+    let mut master = pair.master;
+    let mut reader = match master.try_clone_reader() {
+        Ok(r) => r,
+        Err(_) => {
+            let _ = child.kill();
+            return;
+        }
+    };
+    let mut writer = match master.take_writer() {
+        Ok(w) => w,
+        Err(_) => {
+            let _ = child.kill();
+            return;
+        }
+    };
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if out_tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let (mut sender, mut receiver) = socket.split();
+    loop {
+        tokio::select! {
+            out = out_rx.recv() => {
+                match out {
+                    Some(bytes) => {
+                        if sender.send(Message::Binary(bytes.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+            incoming = receiver.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(v) = serde_json::from_str::<Value>(text.as_str()) {
+                            match v.get("type").and_then(Value::as_str) {
+                                Some("input") => {
+                                    if let Some(data) = v.get("data").and_then(Value::as_str) {
+                                        let _ = writer.write_all(data.as_bytes());
+                                        let _ = writer.flush();
+                                    }
+                                }
+                                Some("resize") => {
+                                    let cols = v.get("cols").and_then(Value::as_u64).unwrap_or(120) as u16;
+                                    let rows = v.get("rows").and_then(Value::as_u64).unwrap_or(30) as u16;
+                                    let _ = master.resize(PtySize {
+                                        rows: rows.max(2),
+                                        cols: cols.max(20),
+                                        pixel_width: 0,
+                                        pixel_height: 0,
+                                    });
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Binary(bytes))) => {
+                        let _ = writer.write_all(&bytes);
+                        let _ = writer.flush();
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+    drop(writer);
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(all(test, not(windows)))]

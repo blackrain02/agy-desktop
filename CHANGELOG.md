@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.6.0 — 2026-12-27
+
+### agy ACP & CLI integrations
+- Added Settings → General toggles for `--sandbox`, repeatable `--add-dir` extra workspace directories, `--include-default-customizations=false`, and host `--ide-mcp-port`. Workspaces respawn when these flags change.
+- Built a local **IDE MCP** TCP server (tools: `get_active_file`, `get_diff_comments`, `get_terminal_output`, `get_workspace_context`) and wired the UI to stream active file, diff comments, terminal output and workspace context to it.
+- Quota refresh now uses `agy usage --json` instead of `agy -p /usage`.
+- Added Settings → agy sections for CLI server (`start/status/stop/restart`), remote control (`start/status/stop/pair/unpair`) and conversations maintenance (`compact`/`clean` with dry-run preview, keep-recent/older-than/min-size and undo).
+- Full plugin lifecycle UI: install from target, import from Gemini/Claude, validate (`--strict --json`), with output panel.
+- Richer MCP management: add form supports repeatable `--env` and `--header` lines; project-scoped `.mcp.json` can be opened and edited directly in the Files editor.
+
+### Architecture & UX
+- Replaced the command-runner terminal with a **real PTY** (`portable-pty`) streamed over `/ws/terminal` and rendered with **xterm.js** (persistent `cd`/env, ANSI colors, interactive commands, tabs, resize, Ctrl+C, Send output to agent).
+- Added **Workspace** drawer (header button) showing project context files (AGENTS/CLAUDE/GEMINI/.agents/.mcp.json), Persian rules status, sandbox/customization/IDE MCP flags, skills, MCP servers, Git branch/changed files with quick open actions.
+- Assistant turn footer now also shows **average tokens/second** alongside duration and non-cached total tokens.
+
 ## v0.5.5 — 2026-12-27
 
 - Fixed terminal cancel kill order: signal the WSL-side process group (pidfile) before killing the host `wsl.exe`/taskkill tree.

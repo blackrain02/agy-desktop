@@ -684,3 +684,11 @@ input {
     scroll-behavior: auto !important;
   }
 }
+
+.terminal-host .xterm {
+  height: 100%;
+  padding: 4px 6px;
+}
+.terminal-host .xterm-viewport {
+  overflow-y: auto !important;
+}

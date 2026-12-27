@@ -24,6 +24,10 @@ export interface Config {
   voicePushToTalk: boolean
   queuedMessages: 'queue' | 'send-immediately'
   closeToTray: boolean
+  sandboxEnabled: boolean
+  extraDirs: string[]
+  includeDefaultCustomizations: boolean
+  ideMcpEnabled: boolean
 }
 
 export interface ModelInfo {

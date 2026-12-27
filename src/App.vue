@@ -14,6 +14,7 @@ import {
   Plug,
   FolderTree,
   SquareTerminal,
+  FolderKanban,
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 import ChatView from './components/ChatView.vue'
@@ -28,6 +29,7 @@ import McpDrawer from './components/McpDrawer.vue'
 import FilesDrawer from './components/FilesDrawer.vue'
 import TerminalPanel from './components/TerminalPanel.vue'
 import WorktreeModal from './components/WorktreeModal.vue'
+import WorkspaceDrawer from './components/WorkspaceDrawer.vue'
 import {
   activeProject,
   agyError,
@@ -62,6 +64,8 @@ import {
   toasts,
   terminalOpen,
   toggleChanges,
+  toggleWorkspacePanel,
+  workspaceOpen,
   worktreeModalOpen,
   toggleFilesPanel,
   toggleMcpPanel,
@@ -339,6 +343,21 @@ onBeforeUnmount(() => {
           >
             <SquareTerminal class="h-3.5 w-3.5" />
           </button>
+          <button
+            v-if="activeProject"
+            type="button"
+            class="rounded-lg p-2 transition-colors"
+            :class="
+              workspaceOpen
+                ? 'bg-panel2 text-text'
+                : 'text-muted hover:bg-panel2 hover:text-text'
+            "
+            :title="t('workspaceTitle')"
+            data-workspace-button
+            @click="toggleWorkspacePanel()"
+          >
+            <FolderKanban class="h-3.5 w-3.5" />
+          </button>
           <ContextMeter v-if="snapshot?.sessionId || loadingSession" compact />
           <template v-if="snapshot?.sessionId && !loadingSession">
             <button
@@ -391,6 +410,7 @@ onBeforeUnmount(() => {
     <McpDrawer />
     <FilesDrawer />
     <WorktreeModal />
+    <WorkspaceDrawer />
 
     <!-- toasts -->
     <Teleport to="body">

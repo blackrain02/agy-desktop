@@ -71,6 +71,54 @@ export const filesOpen = ref(false)
 export const composerInsert = ref<string | null>(null)
 export const filesHasUnsaved = ref(false)
 export const steeringSessions = ref<Record<string, string>>({})
+export const workspaceOpen = ref(false)
+export const workspaceData = ref<any | null>(null)
+export const workspaceLoading = ref(false)
+export const workspaceError = ref<string | null>(null)
+export const filesOpenFileRequest = ref<string | null>(null)
+
+let hostCtxQueue: Record<string, any> = {}
+let hostCtxTimer: ReturnType<typeof setTimeout> | null = null
+export function updateHostContext(patch: Record<string, any>) {
+  hostCtxQueue = { ...hostCtxQueue, ...patch }
+  if (hostCtxTimer) clearTimeout(hostCtxTimer)
+  hostCtxTimer = setTimeout(() => {
+    const body = hostCtxQueue
+    hostCtxQueue = {}
+    hostCtxTimer = null
+    void api.post('/api/host/context', body).catch(() => {})
+  }, 250)
+}
+
+export async function refreshWorkspaceContext() {
+  const cwd = activeProject.value
+  if (!cwd) {
+    workspaceData.value = null
+    return
+  }
+  if (!workspaceData.value) workspaceLoading.value = true
+  try {
+    const res = await api.get<any>(`/api/workspace/context?cwd=${encodeURIComponent(cwd)}`)
+    if (activeProject.value !== cwd) return
+    workspaceData.value = res
+    workspaceError.value = null
+  } catch (e: any) {
+    if (activeProject.value !== cwd) return
+    workspaceError.value = e?.message || String(e)
+  } finally {
+    if (activeProject.value === cwd) workspaceLoading.value = false
+  }
+}
+
+export function toggleWorkspacePanel() {
+  workspaceOpen.value = !workspaceOpen.value
+  if (workspaceOpen.value) void refreshWorkspaceContext()
+}
+
+export function openFileInFilesDrawer(path: string) {
+  filesOpenFileRequest.value = path
+  filesOpen.value = true
+}
 
 function confirmProjectSwitch(): boolean {
   return !filesHasUnsaved.value || confirm(t('unsavedChangesConfirm'))
@@ -699,6 +747,8 @@ export async function selectProject(path: string): Promise<boolean> {
   resetGitStatus()
   mcpData.value = null
   void refreshMcp()
+  workspaceData.value = null
+  if (workspaceOpen.value) void refreshWorkspaceContext()
   return true
 }
 

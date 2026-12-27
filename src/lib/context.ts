@@ -52,3 +52,10 @@ export function usageTotal(usage: any): number {
   const sum = Math.max(0, total - cached)
   return Number.isFinite(sum) ? sum : 0
 }
+
+export function tokensPerSecond(totalTokens: number, durationMs: number): number {
+  if (!Number.isFinite(totalTokens) || !Number.isFinite(durationMs) || totalTokens <= 0 || durationMs <= 0) {
+    return 0
+  }
+  return totalTokens / (durationMs / 1000)
+}
