@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.1 — 2026-12-27
+
+- Pressing **Escape** while a prompt is running now stops/cancels the agent turn (unless a modal or side drawer is open).
+- Composer input history: pressing **ArrowUp** recalls previously sent messages (persisted per project in local storage, up to 80 entries) for editing and resending; **ArrowDown** moves forward and restores the draft.
+
 ## v0.4.0 — 2026-12-27
 
 ### Phase 1 workflow features

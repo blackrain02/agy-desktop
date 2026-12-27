@@ -37,6 +37,9 @@ import ModelPicker from './ModelPicker.vue'
 
 const text = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
+const promptHistory = ref<string[]>([])
+const historyIdx = ref(-1)
+const historyDraft = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const attachments = ref<Attachment[]>([])
 const dragging = ref(false)
@@ -49,6 +52,79 @@ const slashIndex = ref(0)
 const slashSkills = ref<{ name: string; description?: string; source?: string; path?: string }[]>([])
 let slashSkillsSeq = 0
 const composerDir = computed(() => inputDirection(text.value, lang.value === 'fa' ? 'rtl' : 'ltr'))
+
+function historyStorageKey() {
+  return `agy-prompt-history:${activeProject.value || ''}`
+}
+
+function loadPromptHistory() {
+  try {
+    const raw = localStorage.getItem(historyStorageKey())
+    const arr = raw ? JSON.parse(raw) : []
+    promptHistory.value = Array.isArray(arr) ? arr.filter((x) => typeof x === 'string').slice(-80) : []
+  } catch {
+    promptHistory.value = []
+  }
+  historyIdx.value = -1
+  historyDraft.value = ''
+}
+
+function pushPromptHistory(value: string) {
+  const clean = value.trim()
+  if (!clean) return
+  if (promptHistory.value[promptHistory.value.length - 1] !== clean) {
+    promptHistory.value = [...promptHistory.value, clean].slice(-80)
+  }
+  try {
+    localStorage.setItem(historyStorageKey(), JSON.stringify(promptHistory.value))
+  } catch {
+    /* ignore */
+  }
+  historyIdx.value = -1
+  historyDraft.value = ''
+}
+
+function recallHistory(dir: -1 | 1) {
+  const len = promptHistory.value.length
+  if (!len) return false
+  if (dir === -1) {
+    if (historyIdx.value === -1) {
+      historyDraft.value = text.value
+      historyIdx.value = len - 1
+    } else if (historyIdx.value > 0) {
+      historyIdx.value--
+    } else {
+      return true
+    }
+  } else {
+    if (historyIdx.value === -1) return false
+    if (historyIdx.value < len - 1) {
+      historyIdx.value++
+    } else {
+      historyIdx.value = -1
+      text.value = historyDraft.value
+      nextTick(() => {
+        adjustHeight()
+        const el = textarea.value
+        if (el) {
+          el.focus()
+          el.setSelectionRange(text.value.length, text.value.length)
+        }
+      })
+      return true
+    }
+  }
+  text.value = promptHistory.value[historyIdx.value] || ''
+  nextTick(() => {
+    adjustHeight()
+    const el = textarea.value
+    if (el) {
+      el.focus()
+      el.setSelectionRange(text.value.length, text.value.length)
+    }
+  })
+  return true
+}
 
 const atOpen = ref(false)
 const atQuery = ref('')
@@ -351,6 +427,29 @@ function onKeydown(e: KeyboardEvent) {
       return
     }
   }
+  if (e.key === 'Escape' && running.value) {
+    e.preventDefault()
+    void stopPrompt()
+    return
+  }
+  if (e.key === 'ArrowUp' && !slashOpen.value && !atOpen.value) {
+    const el = textarea.value
+    if (el && el.selectionStart === 0 && el.selectionEnd === 0) {
+      if (recallHistory(-1)) {
+        e.preventDefault()
+        return
+      }
+    }
+  }
+  if (e.key === 'ArrowDown' && !slashOpen.value && !atOpen.value) {
+    const el = textarea.value
+    if (el && el.selectionStart === text.value.length && el.selectionEnd === text.value.length && historyIdx.value !== -1) {
+      if (recallHistory(1)) {
+        e.preventDefault()
+        return
+      }
+    }
+  }
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     void submit()
@@ -447,6 +546,7 @@ async function submit() {
   if (!blocks.length) return
   sending.value = true
   try {
+    if (content) pushPromptHistory(content)
     await sendPrompt(blocks)
     text.value = ''
     attachments.value = []
@@ -614,11 +714,13 @@ function onWindowMouseUp() {
 
 onMounted(() => {
   window.addEventListener('mouseup', onWindowMouseUp)
+  loadPromptHistory()
   void loadSlashSkills()
 })
 onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
 
 watch(activeProject, () => {
+  loadPromptHistory()
   void loadSlashSkills()
 })
 

@@ -44,11 +44,16 @@ import {
   installAppUpdate,
   loadingSession,
   openLogin,
+  accountsOpen,
   changesOpen,
   filesOpen,
   gitStatus,
   mcpData,
   mcpOpen,
+  permissions,
+  projectModalOpen,
+  settingsOpen,
+  stopPrompt,
   reconnectAgy,
   refreshStatus,
   running,
@@ -57,6 +62,7 @@ import {
   toasts,
   terminalOpen,
   toggleChanges,
+  worktreeModalOpen,
   toggleFilesPanel,
   toggleMcpPanel,
   toggleTerminalPanel,
@@ -134,10 +140,33 @@ async function copySessionId() {
   if (ok) toasts.value.push({ id: Date.now(), type: 'success', message: t('copied') })
 }
 
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
+  if (!running.value) return
+  if (
+    settingsOpen.value ||
+    projectModalOpen.value ||
+    accountsOpen.value ||
+    permissions.value.length > 0 ||
+    changesOpen.value ||
+    mcpOpen.value ||
+    filesOpen.value ||
+    worktreeModalOpen.value
+  ) {
+    return
+  }
+  e.preventDefault()
+  void stopPrompt()
+}
+
 onMounted(() => {
   void initApp()
+  window.addEventListener('keydown', onGlobalKeydown)
 })
-onBeforeUnmount(() => disposeApp())
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  disposeApp()
+})
 </script>
 
 <template>
