@@ -10,6 +10,12 @@ Built with **Rust** (native window via `wry` + `tao`, local Axum HTTP/WebSocket 
 
 ![Chat](docs/docs-chat.png)
 
+| Changes review & line comments | Project files & Markdown preview |
+| --- | --- |
+| ![Changes review](docs/docs-changes.png) | ![Project files](docs/docs-files.png) |
+| Integrated terminal tabs | Per-project MCP servers |
+| ![Terminal](docs/docs-terminal.png) | ![MCP servers](docs/docs-mcp.png) |
+
 ## For colleagues — how to use it
 
 ### Requirements
