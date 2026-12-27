@@ -457,43 +457,28 @@ impl AppState {
 
 }
 
-fn fetch_account_usage_blocking(distro: &str, agy: &str, token_path: &str) -> Result<Value, String> {
-    let script = r#"set -e
-agy="$1"
-src="$2"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/.gemini/antigravity-cli"
-cp "$src" "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
-chmod 600 "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
-set +e
-HOME="$tmp" timeout 12 "$agy" -p /usage --output-format json 2>/dev/null
-status=$?
-set -e
-refreshed="$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
-if [ "$status" -eq 0 ] && [ -s "$refreshed" ] && ! cmp -s "$refreshed" "$src"; then
-  cp "$refreshed" "$src"
-  chmod 600 "$src"
-fi
-exit "$status"
-"#;
-    let args = vec![agy.to_string(), token_path.to_string()];
-    let out = wsl::run_bash_script(distro, script, &args)?;
-    if out.code != 0 {
-        let msg = if !out.stderr.trim().is_empty() {
-            out.stderr.trim().to_string()
-        } else {
-            format!("usage fetch failed (code {})", out.code)
-        };
-        return Err(msg);
-    }
-    let root: Value = serde_json::from_str(out.stdout.trim())
+fn parse_usage_output(stdout: &str) -> Result<Value, String> {
+    let root: Value = serde_json::from_str(stdout.trim())
         .map_err(|e| format!("invalid usage response: {e}"))?;
+    if let Some(status) = root.get("status").and_then(Value::as_str) {
+        if status != "SUCCESS" {
+            let msg = root
+                .get("response")
+                .and_then(Value::as_str)
+                .unwrap_or(status)
+                .trim()
+                .to_string();
+            return Err(format!("usage request failed: {msg}"));
+        }
+    }
     let groups = root
         .pointer("/command/data/groups")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if groups.is_empty() {
+        return Err("usage response contained no quota groups".into());
+    }
     let mut stats = json!({
         "gemini_5h": [100, null],
         "gemini_weekly": [100, null],
@@ -547,3 +532,70 @@ exit "$status"
     Ok(stats)
 }
 
+fn fetch_account_usage_blocking(distro: &str, agy: &str, token_path: &str) -> Result<Value, String> {
+    let script = r#"set -e
+agy="$1"
+src="$2"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/.gemini/antigravity-cli"
+cp "$src" "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
+chmod 600 "$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
+set +e
+HOME="$tmp" timeout 20 "$agy" -p /usage --output-format json
+status=$?
+set -e
+refreshed="$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
+if [ "$status" -eq 0 ] && [ -s "$refreshed" ] && ! cmp -s "$refreshed" "$src"; then
+  cp "$refreshed" "$src"
+  chmod 600 "$src"
+fi
+exit "$status"
+"#;
+    let args = vec![agy.to_string(), token_path.to_string()];
+    let out = wsl::run_bash_script(distro, script, &args)?;
+    let stdout = out.stdout.trim();
+    // WSL sometimes reports a non-zero wrapper exit even though agy printed the complete
+    // JSON payload successfully. Prefer parsing valid stdout before treating it as an error.
+    if let Ok(parsed) = parse_usage_output(stdout) {
+        return Ok(parsed);
+    }
+    if out.code != 0 && stdout.is_empty() {
+        let msg = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else {
+            format!("usage fetch failed (code {})", out.code)
+        };
+        return Err(msg);
+    }
+    parse_usage_output(stdout).map_err(|e| {
+        if !out.stderr.trim().is_empty() {
+            format!("{e}: {}", out.stderr.trim())
+        } else {
+            e
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_usage_output;
+    use serde_json::json;
+
+    #[test]
+    fn parses_usage_groups_into_stats() {
+        let out = r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.9236,"reset_time":"2026-12-29T10:43:50Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.7273,"reset_time":"2026-12-27T11:42:05Z"}]}]}}}"#;
+        let stats = parse_usage_output(out).expect("parse");
+        assert_eq!(stats["gemini_weekly"], json!([92, "2026-12-29T10:43:50Z"]));
+        assert_eq!(stats["gemini_5h"], json!([72, "2026-12-27T11:42:05Z"]));
+    }
+
+    #[test]
+    fn reports_usage_errors_and_missing_groups() {
+        assert!(parse_usage_output("not json").is_err());
+        let failed = r#"{"status":"ERROR","response":"quota unavailable"}"#;
+        assert!(parse_usage_output(failed).unwrap_err().contains("quota unavailable"));
+        let empty = r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#;
+        assert!(parse_usage_output(empty).is_err());
+    }
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.4 — 2026-12-27
+
+- Fixed **Refresh quota** showing “No quota data”: under Windows WSL the `agy -p /usage` wrapper could report a non-zero exit code even when the command returned complete valid JSON, causing the parser to discard the quota groups. Usage output is now parsed whenever valid JSON is present regardless of the wrapper exit code, the timeout was raised to 20s, and parsing errors/status responses are reported clearly. Added Rust tests for quota JSON parsing.
+
 ## v0.4.3 — 2026-12-27
 
 - Added a **Messages while the agent is busy** setting in Settings → General (matching agy CLI’s Queued Messages behavior): choose **After the current turn finishes (queue)** to keep the existing queue behavior, or **Send immediately (interrupt current turn)** so sending a message while the agent is running cancels the current turn and immediately sends the new prompt (no queue bubble). Config key: `queuedMessages` (`queue` | `send-immediately`).
