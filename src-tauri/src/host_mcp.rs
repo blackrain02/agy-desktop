@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 const SERVER_SCRIPT: &str = r#"
 import socket, sys, threading, json
 ctx_path = sys.argv[1]
+server_version = sys.argv[2] if len(sys.argv) > 2 else '0'
 TOOLS = [
     {"name": "get_active_file", "description": "Get the path and current content of the file open in the agy desktop Files editor (sensitive files are redacted).", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "get_diff_comments", "description": "Get the review comments added on project change diffs in agy desktop.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
@@ -33,7 +34,7 @@ def handle(msg):
         return None
     if method == 'initialize':
         proto = (msg.get('params') or {}).get('protocolVersion') or '2024-11-05'
-        return {"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": proto, "capabilities": {"tools": {}}, "serverInfo": {"name": "agy-desktop-host", "version": "0.6.0"}}}
+        return {"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": proto, "capabilities": {"tools": {}}, "serverInfo": {"name": "agy-desktop-host", "version": server_version}}}
     if method == 'ping':
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == 'tools/list':
@@ -140,7 +141,17 @@ impl AppState {
             "workspace": self.workspace_snapshot.try_lock().ok().map(|g| g.clone()).unwrap_or(Value::Null),
         });
         if let Ok(text) = serde_json::to_string(&payload) {
-            let _ = std::fs::write(&self.host_context_file_host, text);
+            let tmp = self
+                .host_context_file_host
+                .with_extension(format!("{}.tmp", std::process::id()));
+            if std::fs::write(&tmp, &text).is_ok() {
+                if std::fs::rename(&tmp, &self.host_context_file_host).is_err() {
+                    let _ = std::fs::write(&self.host_context_file_host, &text);
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            } else {
+                let _ = std::fs::write(&self.host_context_file_host, &text);
+            }
         }
     }
 
@@ -178,6 +189,7 @@ impl AppState {
                     "-c",
                     SERVER_SCRIPT,
                     &ctx_wsl,
+                    env!("CARGO_PKG_VERSION"),
                 ]);
                 c.creation_flags(0x08000000);
                 c
@@ -186,7 +198,7 @@ impl AppState {
             {
                 let _ = &self.distro;
                 let mut c = tokio::process::Command::new("python3");
-                c.args(["-u", "-c", SERVER_SCRIPT, &ctx_wsl]);
+                c.args(["-u", "-c", SERVER_SCRIPT, &ctx_wsl, env!("CARGO_PKG_VERSION")]);
                 c
             }
         };
@@ -220,7 +232,7 @@ impl AppState {
     }
 
     pub async fn update_host_context(self: &Arc<Self>, patch: Value) {
-        let merged = {
+        let final_ctx = {
             let mut guard = self.host_context.lock().await;
             if let (Some(dst), Some(src)) = (guard.as_object_mut(), patch.as_object()) {
                 for (k, v) in src {
@@ -229,23 +241,16 @@ impl AppState {
             } else if patch.is_object() {
                 *guard = patch;
             }
-            guard.clone()
-        };
-        // Redact sensitive terminal lines before writing the local context bridge file.
-        if let Some(obj) = merged.get("terminalOutput").and_then(Value::as_object) {
-            if obj.get("output").and_then(Value::as_str).is_some() {
-                if let Ok(mut guard) = self.host_context.try_lock() {
-                    if let Some(term) = guard.get_mut("terminalOutput") {
-                        if let Some(text) = term.get("output").and_then(Value::as_str).map(str::to_string) {
-                            if let Some(tobj) = term.as_object_mut() {
-                                tobj.insert("output".into(), json!(redact_secrets(&text)));
-                            }
-                        }
+            // Redact sensitive terminal lines while still holding the mutex.
+            if let Some(term) = guard.get_mut("terminalOutput") {
+                if let Some(text) = term.get("output").and_then(Value::as_str).map(str::to_string) {
+                    if let Some(tobj) = term.as_object_mut() {
+                        tobj.insert("output".into(), json!(redact_secrets(&text)));
                     }
                 }
             }
-        }
-        let final_ctx = self.host_context.lock().await.clone();
+            guard.clone()
+        };
         self.write_host_context_file(&final_ctx);
     }
 

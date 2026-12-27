@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.2 — 2026-12-27
+
+- **Host context safety**: terminal output redaction now happens inside the same `host_context` mutex guard as the merge, so concurrent updates cannot skip redaction.
+- **Atomic context bridge writes**: the WSL MCP server's context JSON is written to a temp file and atomically renamed, so Python never reads a partial payload.
+- **MCP list caching**: `agy mcp list` status lookups are cached for 12 seconds and invalidated after any `agy mcp` CLI action or `.mcp.json` save, removing repeated WSL spawns when opening drawers.
+- **Embedded MCP server version**: the bridge server now receives `CARGO_PKG_VERSION` at startup instead of a hardcoded version string.
+
 ## v0.6.1 — 2026-12-27
 
 - **IDE MCP hardening & WSL2 NAT fix**: disabled `ideMcpEnabled` by default; replaced the Windows-loopback TCP server with a WSL-local MCP server reading a redacted context bridge file (works under WSL2 NAT, no Windows TCP listener/auth token needed); sensitive file content (`.env*`, keys, credentials) is not pushed, and terminal/workspace tool output redacts sensitive lines. Requires `python3` + `nc` in WSL; startup failures fall back cleanly without breaking sessions.

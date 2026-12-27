@@ -121,30 +121,41 @@ impl AppState {
     }
 
     pub async fn mcp_list(&self, cwd: &str) -> Value {
-        let mut statuses: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        if let Ok(agy) = self.resolve_agy().await {
-            let distro = self.distro.clone();
-            let workdir = if cwd.trim().is_empty() {
-                self.home.clone()
-            } else {
-                cwd.to_string()
-            };
-            let args = vec!["mcp".to_string(), "list".to_string()];
-            if let Ok(Ok(out)) = tokio::task::spawn_blocking(move || {
-                wsl::run_agy_cli(&distro, &workdir, &agy, &args)
-            })
-            .await
-            {
-                if out.code == 0 {
-                    for line in out.stdout.lines().skip(1) {
-                        let parts: Vec<&str> = line.split_whitespace().collect();
-                        if parts.len() >= 3 {
-                            statuses.insert(parts[0].to_string(), parts[2].to_string());
+        let statuses: std::collections::HashMap<String, String> = {
+            let cached = self.mcp_status_cache.lock().await.clone();
+            match cached {
+                Some((at, map)) if at.elapsed() < std::time::Duration::from_secs(12) => map,
+                _ => {
+                    let mut map = std::collections::HashMap::new();
+                    if let Ok(agy) = self.resolve_agy().await {
+                        let distro = self.distro.clone();
+                        let workdir = if cwd.trim().is_empty() {
+                            self.home.clone()
+                        } else {
+                            cwd.to_string()
+                        };
+                        let args = vec!["mcp".to_string(), "list".to_string()];
+                        if let Ok(Ok(out)) = tokio::task::spawn_blocking(move || {
+                            wsl::run_agy_cli(&distro, &workdir, &agy, &args)
+                        })
+                        .await
+                        {
+                            if out.code == 0 {
+                                for line in out.stdout.lines().skip(1) {
+                                    let parts: Vec<&str> = line.split_whitespace().collect();
+                                    if parts.len() >= 3 {
+                                        map.insert(parts[0].to_string(), parts[2].to_string());
+                                    }
+                                }
+                            }
                         }
                     }
+                    *self.mcp_status_cache.lock().await =
+                        Some((std::time::Instant::now(), map.clone()));
+                    map
                 }
             }
-        }
+        };
         let mut servers: Vec<Value> = Vec::new();
         for (name, cfg, scope, source) in self.merged_mcp_servers(cwd) {
             let url = cfg.get("url").and_then(Value::as_str).unwrap_or("");

@@ -147,6 +147,7 @@ pub struct AppState {
     pub host_context_file_host: PathBuf,
     pub host_context_file_wsl: String,
     pub workspace_snapshot: Mutex<Value>,
+    pub mcp_status_cache: Mutex<Option<(Instant, HashMap<String, String>)>>,
 }
 
 impl AppState {
@@ -194,6 +195,7 @@ impl AppState {
             host_context_file_host,
             host_context_file_wsl,
             workspace_snapshot: Mutex::new(json!({})),
+            mcp_status_cache: Mutex::new(None),
             api_token: std::env::var("AGY_DESKTOP_TOKEN")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
@@ -1130,9 +1132,13 @@ impl AppState {
             });
         let agy = self.resolve_agy().await?;
         let distro = self.distro.clone();
+        let is_mcp = args.first().map(|s| s == "mcp").unwrap_or(false);
         let out = tokio::task::spawn_blocking(move || wsl::run_agy_cli(&distro, &workdir, &agy, &args))
             .await
             .map_err(|e| e.to_string())??;
+        if is_mcp {
+            *self.mcp_status_cache.lock().await = None;
+        }
         Ok(json!({
             "code": out.code,
             "stdout": out.stdout,
@@ -1314,6 +1320,9 @@ impl AppState {
         }
         std::fs::write(target, content.as_bytes())
             .map_err(|e| format!("cannot write {linux_path}: {e}"))?;
+        if normalized.ends_with("/.mcp.json") || normalized.ends_with("/mcp.json") {
+            *self.mcp_status_cache.lock().await = None;
+        }
         Ok(json!({"ok": true, "size": content.len()}))
     }
 
