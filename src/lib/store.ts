@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { api, connectEvents } from './api'
 import type { Config, ModelInfo, Permission, SessionItem, Snapshot, StatusInfo } from './types'
-import { addErrorPart, applyConfigEvent, applyUpdate } from './reducer'
+import { addErrorPart, applyConfigEvent, applyUpdate, uid } from './reducer'
 import { lang, t, isRtl } from './i18n'
 import { playDoneDing, primeAudio } from './sound'
 import { displayPath } from './context'
@@ -46,6 +46,23 @@ export const agyOnline = ref(true)
 export const agyError = ref<string | null>(null)
 export const queuedCounts = ref<Record<string, number>>({})
 export const queuedItems = ref<Record<string, { id: string; text: string }[]>>({})
+export const optimisticUserMessage = ref<{
+  id: string
+  role: 'user'
+  text: string
+  blocks: any[]
+  parts: any[]
+  createdAt: number
+  sessionId?: string
+  optimistic?: boolean
+} | null>(null)
+
+function clearOptimisticMessage(text?: string) {
+  const current = optimisticUserMessage.value
+  if (!current) return
+  if (text !== undefined && current.text !== text) return
+  optimisticUserMessage.value = null
+}
 export const unreadSessions = ref<Record<string, boolean>>({})
 export const voiceLive = ref<{ level: number; text: string; language?: string | null; recording: boolean }>({
   level: 0,
@@ -573,6 +590,7 @@ export async function refreshSessions() {
 }
 
 export function startNewDraft() {
+  optimisticUserMessage.value = null
   snapshot.value = null
   permissions.value = []
   contextLoading.value = false
@@ -583,6 +601,7 @@ export function startNewDraft() {
 export async function loadSession(sessionId: string, sessionCwd?: string) {
   const cwd = sessionCwd || activeProject.value
   if (!cwd) return
+  optimisticUserMessage.value = null
   const previous = snapshot.value
   loadingSession.value = true
   permissions.value = []
@@ -688,9 +707,26 @@ export async function sendPrompt(blocks: any[]) {
   if (!blocks.length) return
   if (creating.value || loadingSession.value) return
   primeAudio()
+  const text = blocks
+    .filter((b) => b?.type === 'text')
+    .map((b) => String(b.text || ''))
+    .join('\n')
+  optimisticUserMessage.value = {
+    id: `optimistic-${uid()}`,
+    role: 'user',
+    text,
+    blocks,
+    parts: [],
+    createdAt: Date.now(),
+    sessionId: snapshot.value?.sessionId,
+    optimistic: true,
+  }
   let sid = ''
   try {
     sid = await ensureSession()
+    if (optimisticUserMessage.value) {
+      optimisticUserMessage.value = { ...optimisticUserMessage.value, sessionId: sid }
+    }
     ensureSessionItem(sid, snippetFromBlocks(blocks))
     setSessionRunning(sid, true)
     if (snapshot.value && snapshot.value.sessionId === sid) {
@@ -699,7 +735,9 @@ export async function sendPrompt(blocks: any[]) {
     }
     const res = await api.post(`/api/sessions/${sid}/prompt`, { blocks })
     if (res?.queued) setQueued(sid, res.count || 0)
+    if (res?.queued || res?.interrupting) clearOptimisticMessage()
   } catch (e: any) {
+    clearOptimisticMessage()
     if (sid) setSessionRunning(sid, false)
     if (snapshot.value) snapshot.value.running = false
     toast(e?.message || String(e), 'error')
@@ -1112,6 +1150,7 @@ async function handleEvent(ev: any) {
     }
     case 'session/steering':
       if (ev.sessionId) {
+        clearOptimisticMessage(String(ev.text || ''))
         ensureSessionItem(ev.sessionId)
         const text = String(ev.text || '')
         steeringSessions.value = { ...steeringSessions.value, [ev.sessionId]: text }
@@ -1142,6 +1181,10 @@ async function handleEvent(ev: any) {
       }
       break
     case 'session/user_message': {
+      const opt = optimisticUserMessage.value
+      if (opt && String(ev.message?.text ?? '') === opt.text && (!opt.sessionId || opt.sessionId === ev.sessionId)) {
+        clearOptimisticMessage()
+      }
       if (snap && ev.sessionId === snap.sessionId && ev.message) {
         if (!snap.messages.some((m) => m.id === ev.message.id)) snap.messages.push(ev.message)
       }
@@ -1162,6 +1205,8 @@ async function handleEvent(ev: any) {
       if (snap && ev.sessionId === snap.sessionId) snap.running = !!ev.running
       break
     case 'session/prompt_done': {
+      const opt = optimisticUserMessage.value
+      if (opt && (!opt.sessionId || opt.sessionId === ev.sessionId)) clearOptimisticMessage()
       const wasRunning = isSessionRunning(ev.sessionId) || !!(snap && ev.sessionId === snap.sessionId && snap.running)
       setSessionRunning(ev.sessionId, false)
       if (snap && ev.sessionId === snap.sessionId) {

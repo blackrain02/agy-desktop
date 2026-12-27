@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.7 — 2026-12-27
+
+- **Instant optimistic message on send**: pressing Send (or a suggestion) now immediately clears the composer, shows the user bubble in the chat and starts the working/thinking indicator — even while a new agy session/workspace is still being created. When the backend `session/user_message` event arrives (or steering/queued/error resolves), the optimistic bubble is replaced by the real message. If sending fails, the message and attachments are restored to the composer.
+
 ## v0.7.6 — 2026-12-27
 
 - **Dev/browser mode fallback**: the custom title bar action strip (Settings, sidebar toggle, Accounts, status and command search pill) now renders outside WebView2 too; only the minimize/maximize/close controls are hidden without `window.ipc`.

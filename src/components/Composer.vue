@@ -538,24 +538,29 @@ function removeAttachment(id: string) {
 }
 
 async function submit() {
-  if (creating.value || sending.value) return
+  if (creating.value || sending.value || loadingSession.value) return
   const content = text.value.trim()
   const blocks: any[] = []
   if (content) blocks.push({ type: 'text', text: content })
   for (const a of attachments.value) blocks.push(a.block)
   if (!blocks.length) return
+  const prevText = text.value
+  const prevAttachments = [...attachments.value]
   sending.value = true
+  if (content) pushPromptHistory(content)
+  text.value = ''
+  attachments.value = []
+  slashOpen.value = false
+  atOpen.value = false
+  await nextTick()
+  adjustHeight()
   try {
-    if (content) pushPromptHistory(content)
     await sendPrompt(blocks)
-    text.value = ''
-    attachments.value = []
-    slashOpen.value = false
-    atOpen.value = false
+  } catch {
+    if (!text.value) text.value = prevText
+    if (attachments.value.length === 0) attachments.value = prevAttachments
     await nextTick()
     adjustHeight()
-  } catch {
-    /* toast handled in store */
   } finally {
     sending.value = false
   }

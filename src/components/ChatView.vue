@@ -4,8 +4,10 @@ import { ArrowDown, FolderOpen, X } from 'lucide-vue-next'
 import logoUrl from '../assets/antigravity-logo.svg'
 import {
   activeProject,
+  creating,
   displayProjectPath,
   loadingSession,
+  optimisticUserMessage,
   queuedItems,
   quickSend,
   removeQueuedMessage,
@@ -20,8 +22,24 @@ import MessageItem from './MessageItem.vue'
 const scroller = ref<HTMLElement | null>(null)
 const atBottom = ref(true)
 
-const messages = computed(() => snapshot.value?.messages || [])
+const optimisticMessage = computed(() => {
+  const msg = optimisticUserMessage.value
+  if (!msg) return null
+  const sid = snapshot.value?.sessionId
+  if (sid && msg.sessionId && msg.sessionId !== sid) return null
+  return msg
+})
+const messages = computed(() => {
+  const base = snapshot.value?.messages || []
+  const pending = optimisticMessage.value
+  if (!pending) return base
+  if (base.some((m) => m.id === pending.id)) return base
+  const last = base[base.length - 1]
+  if (last && last.role === 'user' && last.text === pending.text) return base
+  return [...base, pending]
+})
 const hasMessages = computed(() => messages.value.length > 0)
+const working = computed(() => running.value || creating.value || !!optimisticMessage.value)
 const queuedMessages = computed(() => {
   const id = snapshot.value?.sessionId
   return id ? queuedItems.value[id] || [] : []
@@ -87,7 +105,7 @@ function stopTurnTimer() {
   }
 }
 watch(
-  running,
+  working,
   (val) => {
     if (val) startTurnTimer()
     else stopTurnTimer()
@@ -141,7 +159,7 @@ function onScroll() {
 // Shallow signature instead of a deep watcher over the whole messages array (tool outputs/diffs
 // can be huge). Tracks new messages, streaming text length and active part status/count.
 const scrollSignature = computed(() => {
-  const msgs = snapshot.value?.messages || []
+  const msgs = messages.value
   const last = msgs[msgs.length - 1]
   if (!last) return '0'
   const parts = last.parts || []
@@ -306,7 +324,7 @@ function openFolder() {
         </template>
 
         <Transition name="activity">
-          <div v-if="running" class="mb-6 flex items-center gap-2.5 ps-1">
+          <div v-if="working" class="mb-6 flex items-center gap-2.5 ps-1">
             <div
               class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-panel2/70 ring-1 ring-border"
             >
