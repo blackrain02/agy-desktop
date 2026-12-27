@@ -1200,36 +1200,29 @@ impl AppState {
         )
     }
 
-    pub async fn agy_permissions_get(&self) -> Value {
+    pub async fn agy_permissions_get(&self) -> Result<Value, String> {
         let path = self.agy_settings_path();
-        let host = wsl::to_host_path(&self.distro, &path);
-        let root = std::fs::read_to_string(&host)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .unwrap_or_else(|| json!({}));
+        let root = match wsl::read_secure_text(&self.distro, &path)? {
+            Some(text) => serde_json::from_str::<Value>(&text)
+                .map_err(|e| format!("cannot parse {path}: {e}"))?,
+            None => json!({}),
+        };
         let perms = extract_permissions_lists(&root);
-        json!({
+        Ok(json!({
             "path": path,
             "allow": perms.0,
             "ask": perms.1,
             "deny": perms.2,
-        })
+        }))
     }
 
     pub async fn agy_permissions_patch(&self, patch: &Value) -> Result<Value, String> {
         let _guard = self.agy_settings_lock.lock().await;
         let path = self.agy_settings_path();
-        let host = wsl::to_host_path(&self.distro, &path);
-        if let Ok(meta) = std::fs::symlink_metadata(&host) {
-            if meta.file_type().is_symlink() {
-                return Err(format!("refusing to write symlinked settings file: {path}"));
-            }
-        }
-        let mut root = match std::fs::read_to_string(&host) {
-            Ok(text) => serde_json::from_str::<Value>(&text)
+        let mut root = match wsl::read_secure_text(&self.distro, &path)? {
+            Some(text) => serde_json::from_str::<Value>(&text)
                 .map_err(|e| format!("cannot parse {path}: {e}"))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
-            Err(e) => return Err(format!("cannot read {path}: {e}")),
+            None => json!({}),
         };
         apply_permissions_patch(&mut root, patch)?;
         let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;

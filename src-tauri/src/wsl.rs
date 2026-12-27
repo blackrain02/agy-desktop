@@ -296,6 +296,7 @@ pub fn write_secure_text(distro: &str, linux_path: &str, content: &str) -> Resul
     {
         let script = r#"set -e
 [ ! -L "$1" ] || { echo "refusing to write symlink: $1" >&2; exit 2; }
+if [ -e "$1" ] && [ ! -f "$1" ]; then echo "refusing to write non-regular file: $1" >&2; exit 2; fi
 dir="$(dirname "$1")"
 mkdir -p "$dir"
 umask 077
@@ -312,15 +313,22 @@ mv -f "$tmp" "$1"
             .stderr(Stdio::piped());
         cmd.creation_flags(CREATE_NO_WINDOW);
         let mut child = cmd.spawn().map_err(|e| format!("wsl.exe failed: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            stdin
-                .write_all(content.as_bytes())
-                .map_err(|e| format!("failed to stream content to {linux_path}: {e}"))?;
-        }
+        let stdin = child.stdin.take();
+        let payload = content.to_string();
+        let writer = std::thread::spawn(move || -> std::io::Result<()> {
+            if let Some(mut stdin) = stdin {
+                use std::io::Write;
+                stdin.write_all(payload.as_bytes())?;
+                stdin.flush()?;
+            }
+            Ok(())
+        });
         let out = child
             .wait_with_output()
             .map_err(|e| format!("wsl.exe failed: {e}"))?;
+        let write_res = writer
+            .join()
+            .map_err(|_| "stdin writer thread panicked".to_string())?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -333,25 +341,125 @@ mv -f "$tmp" "$1"
                 }
             ));
         }
+        write_res.map_err(|e| format!("failed to stream content to {linux_path}: {e}"))?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = distro;
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        if let Some(parent) = std::path::Path::new(linux_path).parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+        let _ = distro;
+        let path = std::path::Path::new(linux_path);
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() {
+                return Err(format!("refusing to write symlink: {linux_path}"));
+            }
+            if !meta.is_file() {
+                return Err(format!("refusing to write non-regular file: {linux_path}"));
+            }
         }
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(linux_path)
-            .map_err(|e| e.to_string())?;
-        f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("invalid path: {linux_path}"))?;
+        let mut last_err: Option<std::io::Error> = None;
+        let mut created: Option<(std::path::PathBuf, std::fs::File)> = None;
+        for _ in 0..8 {
+            let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = parent.join(format!(
+                ".{file_name}.{}.{}.tmp",
+                std::process::id(),
+                seq
+            ));
+            match std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp)
+            {
+                Ok(f) => {
+                    created = Some((tmp, f));
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    last_err = Some(e);
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let (tmp, mut f) = created.ok_or_else(|| {
+            last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "failed to create temp file".to_string())
+        })?;
+        let write_res: Result<(), String> = (|| {
+            f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+            f.flush().map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        drop(f);
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
         Ok(())
+    }
+}
+
+/// Read a small UTF-8 file inside WSL without following symlinks.
+/// Returns `Ok(None)` when the file does not exist.
+pub fn read_secure_text(distro: &str, linux_path: &str) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let script = r#"if [ -L "$1" ]; then echo "refusing to read symlink: $1" >&2; exit 2; fi
+if [ ! -e "$1" ]; then exit 44; fi
+if [ ! -f "$1" ]; then echo "refusing to read non-regular file: $1" >&2; exit 2; fi
+cat -- "$1"
+"#;
+        let out = run_bash_script(distro, script, &[linux_path.to_string()])?;
+        if out.code == 44 {
+            return Ok(None);
+        }
+        if out.code != 0 {
+            let stderr = out.stderr.trim();
+            let stdout = out.stdout.trim();
+            return Err(format!(
+                "failed to read {linux_path}: {}",
+                if !stderr.is_empty() { stderr } else { stdout }
+            ));
+        }
+        Ok(Some(out.stdout))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = distro;
+        let path = std::path::Path::new(linux_path);
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!("refusing to read symlink: {linux_path}"));
+                }
+                if !meta.is_file() {
+                    return Err(format!("refusing to read non-regular file: {linux_path}"));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        }
+        std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
     }
 }
 

@@ -425,7 +425,7 @@ async fn agent_view(State(state): State<Arc<AppState>>) -> ApiResult {
 }
 
 async fn get_agy_settings(State(state): State<Arc<AppState>>) -> ApiResult {
-    Ok(Json(state.agy_permissions_get().await))
+    Ok(Json(state.agy_permissions_get().await?))
 }
 
 async fn patch_agy_settings(

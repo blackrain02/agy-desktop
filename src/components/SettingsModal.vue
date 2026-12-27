@@ -348,7 +348,9 @@ async function saveAgyPermissions() {
 }
 
 function currentOverrideKey(): string {
-  return (activeProject.value || '').trim().replace(/\/+$/, '') || ''
+  const project = (activeProject.value || '').trim()
+  if (!project) return ''
+  return project.replace(/\/+$/, '') || '/'
 }
 
 function getOverride(field: 'sandboxEnabled' | 'includeDefaultCustomizations' | 'ideMcpEnabled'): string {

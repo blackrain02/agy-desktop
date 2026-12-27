@@ -304,7 +304,9 @@ impl AppState {
             "includeDefaultCustomizations": include_default_customizations,
             "ideMcpEnabled": ide_mcp_enabled,
             "ideMcpPort": *self.host_mcp_port.lock().await,
-            "hasProjectOverride": cfg.project_overrides.contains_key(cwd.trim_end_matches('/')),
+            "hasProjectOverride": cfg
+                .project_overrides
+                .contains_key(&crate::config::normalize_project_key(&cwd)),
         });
         *self.workspace_snapshot.lock().await = value.clone();
         self.write_host_context_file(&self.host_context.lock().await.clone());

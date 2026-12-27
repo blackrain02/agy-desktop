@@ -36,7 +36,7 @@ impl ProjectOverrides {
     }
 }
 
-fn normalize_project_key(cwd: &str) -> String {
+pub(crate) fn normalize_project_key(cwd: &str) -> String {
     let trimmed = cwd.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         "/".into()
@@ -315,8 +315,15 @@ impl Config {
             self.ide_mcp_enabled = v;
         }
         if let Some(obj) = patch.get("projectOverrides").and_then(Value::as_object) {
+            const MAX_PROJECT_OVERRIDES: usize = 200;
             let mut next = HashMap::new();
             for (raw_key, val) in obj {
+                if raw_key.trim().is_empty()
+                    || raw_key.len() > 1024
+                    || raw_key.chars().any(|c| c.is_control())
+                {
+                    continue;
+                }
                 let key = normalize_project_key(raw_key);
                 if val.is_null() {
                     continue;
@@ -336,6 +343,9 @@ impl Config {
                         );
                     }
                     if !ov.is_empty() {
+                        if !next.contains_key(&key) && next.len() >= MAX_PROJECT_OVERRIDES {
+                            continue;
+                        }
                         next.insert(key, ov);
                     }
                 }
@@ -418,5 +428,9 @@ mod tests {
             cfg.effective_project_options("/home/u/other"),
             (false, vec!["/global".to_string()], true, false)
         );
+        assert_eq!(normalize_project_key("/"), "/");
+        assert_eq!(normalize_project_key(""), "/");
+        cfg.patch(&json!({"projectOverrides": {"/": {"sandboxEnabled": true}}}));
+        assert!(cfg.effective_project_options("/").0);
     }
 }

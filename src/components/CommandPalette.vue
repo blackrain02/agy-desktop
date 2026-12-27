@@ -157,31 +157,63 @@ watch(paletteOpen, (open) => {
     globalHits.value = []
     activeIdx.value = 0
     nextTick(() => inputEl.value?.focus())
+  } else {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    seq++
+    globalHits.value = []
   }
 })
 
 watch(query, (val) => {
   activeIdx.value = 0
-  if (timer) clearTimeout(timer)
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
+  }
+  const cur = ++seq
   const q = val.trim()
   if (!q) {
     globalHits.value = []
     return
   }
-  const cur = ++seq
   timer = setTimeout(async () => {
     try {
       const res = await api.get(`/api/sessions/search?q=${encodeURIComponent(q)}`)
-      if (cur !== seq) return
+      if (cur !== seq || !paletteOpen.value) return
       globalHits.value = Array.isArray(res?.sessions) ? res.sessions : []
     } catch {
-      if (cur === seq) globalHits.value = []
+      if (cur === seq && paletteOpen.value) globalHits.value = []
     }
   }, 200)
 })
 
+watch(
+  () => items.value.length,
+  (n) => {
+    if (activeIdx.value >= n) activeIdx.value = n ? n - 1 : 0
+    if (activeIdx.value < 0) activeIdx.value = 0
+  },
+)
+
 function onGlobalKey(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+  const key = e.key.toLowerCase()
+  if (key === 'escape' && paletteOpen.value) {
+    e.preventDefault()
+    close()
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && key === 'k') {
+    const el = e.target instanceof HTMLElement ? e.target : null
+    const inPalette = !!el?.closest('[data-command-palette]')
+    const editable =
+      !!el &&
+      (el.isContentEditable ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ||
+        !!el.closest('.xterm'))
+    if (editable && !paletteOpen.value && !inPalette) return
     e.preventDefault()
     paletteOpen.value = !paletteOpen.value
   }

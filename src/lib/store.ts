@@ -77,6 +77,7 @@ export const workspaceLoading = ref(false)
 export const workspaceError = ref<string | null>(null)
 export const filesOpenFileRequest = ref<string | null>(null)
 export const paletteOpen = ref(false)
+export const compactingSessions = ref<Record<string, boolean>>({})
 export const agentViewOpen = ref(false)
 export const agentViewData = ref<any[]>([])
 export const agentViewLoading = ref(false)
@@ -959,6 +960,8 @@ export async function renameSession(sessionId: string, title: string) {
 }
 
 export async function compactSession(sessionId: string, cwd: string) {
+  if (!sessionId || compactingSessions.value[sessionId]) return false
+  compactingSessions.value = { ...compactingSessions.value, [sessionId]: true }
   try {
     const res = await api.post('/api/cli', {
       args: ['conversations', 'compact', '-y', sessionId],
@@ -973,6 +976,10 @@ export async function compactSession(sessionId: string, cwd: string) {
   } catch (e: any) {
     toast(e?.message || String(e), 'error')
     return false
+  } finally {
+    const next = { ...compactingSessions.value }
+    delete next[sessionId]
+    compactingSessions.value = next
   }
 }
 

@@ -23,6 +23,7 @@ import {
   activeAccountName,
   activeProject,
   compactSession,
+  compactingSessions,
   config,
   deleteSession,
   isSessionRunning,
@@ -347,11 +348,13 @@ async function runCompactSession(s: { sessionId: string }) {
               </button>
               <button
                 type="button"
-                class="rounded-md p-1 text-muted transition-colors hover:bg-panel3 hover:text-text"
-                :title="t('compactSession')"
+                class="rounded-md p-1 text-muted transition-colors hover:bg-panel3 hover:text-text disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-muted"
+                :title="isSessionRunning(s.sessionId) ? t('compactSessionIdleOnly') : t('compactSession')"
+                :disabled="isSessionRunning(s.sessionId) || !!compactingSessions[s.sessionId]"
                 @click.stop="runCompactSession(s)"
               >
-                <Minimize2 class="h-3 w-3" />
+                <LoaderCircle v-if="compactingSessions[s.sessionId]" class="spin h-3 w-3" />
+                <Minimize2 v-else class="h-3 w-3" />
               </button>
               <button
                 type="button"
