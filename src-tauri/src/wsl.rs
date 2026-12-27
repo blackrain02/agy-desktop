@@ -288,25 +288,48 @@ fn b64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Write a file inside WSL with mode 0600 (used for OAuth token files).
+/// Write a file inside WSL atomically with mode 0600 (used for OAuth tokens and settings.json).
+/// On Windows, content is streamed over stdin (not argv) to avoid command-line limits and
+/// exposing sensitive payloads in process arguments.
 pub fn write_secure_text(distro: &str, linux_path: &str, content: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         let script = r#"set -e
-mkdir -p "$(dirname "$1")"
+[ ! -L "$1" ] || { echo "refusing to write symlink: $1" >&2; exit 2; }
+dir="$(dirname "$1")"
+mkdir -p "$dir"
 umask 077
-printf '%s' "$2" | base64 -d > "$1"
-chmod 600 "$1"
+tmp="$(mktemp "$dir/.agy-tmp.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$1"
 "#;
-        let b64 = b64_encode(content.as_bytes());
-        let out = run_bash_script(distro, script, &[linux_path.to_string(), b64])?;
-        if out.code != 0 {
+        let mut cmd = std::process::Command::new("wsl.exe");
+        cmd.args(["-d", distro, "-e", "bash", "-lc", script, "bash", linux_path]);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut child = cmd.spawn().map_err(|e| format!("wsl.exe failed: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            stdin
+                .write_all(content.as_bytes())
+                .map_err(|e| format!("failed to stream content to {linux_path}: {e}"))?;
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("wsl.exe failed: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
             return Err(format!(
                 "failed to write {linux_path}: {}",
-                if !out.stderr.trim().is_empty() {
-                    out.stderr.trim()
+                if !stderr.trim().is_empty() {
+                    stderr.trim()
                 } else {
-                    out.stdout.trim()
+                    stdout.trim()
                 }
             ));
         }

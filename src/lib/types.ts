@@ -28,6 +28,14 @@ export interface Config {
   extraDirs: string[]
   includeDefaultCustomizations: boolean
   ideMcpEnabled: boolean
+  projectOverrides?: Record<string, ProjectOverrides>
+}
+
+export interface ProjectOverrides {
+  sandboxEnabled?: boolean
+  extraDirs?: string[]
+  includeDefaultCustomizations?: boolean
+  ideMcpEnabled?: boolean
 }
 
 export interface ModelInfo {

@@ -50,6 +50,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/sessions/new", post(new_session))
         .route("/api/sessions/load", post(load_session))
         .route("/api/sessions/search", get(search_sessions))
+        .route("/api/agent-view", get(agent_view))
         .route("/api/sessions/{id}", get(get_session))
         .route("/api/sessions/{id}/prompt", post(prompt_session))
         .route("/api/sessions/{id}/cancel", post(cancel_session))
@@ -59,6 +60,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/sessions/{id}/close", post(close_session))
         .route("/api/sessions/{id}/delete", post(delete_session))
         .route("/api/agy/update", post(update_agy))
+        .route("/api/agy/settings", get(get_agy_settings).patch(patch_agy_settings))
         .route("/api/voice/start", post(voice_start))
         .route("/api/voice/stop", post(voice_stop))
         .route("/api/voice/cancel", post(voice_cancel))
@@ -416,6 +418,21 @@ async fn delete_session(
 async fn update_agy(State(state): State<Arc<AppState>>) -> ApiResult {
     let out = state.agy_update().await?;
     Ok(Json(out))
+}
+
+async fn agent_view(State(state): State<Arc<AppState>>) -> ApiResult {
+    Ok(Json(state.agent_view().await))
+}
+
+async fn get_agy_settings(State(state): State<Arc<AppState>>) -> ApiResult {
+    Ok(Json(state.agy_permissions_get().await))
+}
+
+async fn patch_agy_settings(
+    State(state): State<Arc<AppState>>,
+    Json(patch): Json<Value>,
+) -> ApiResult {
+    Ok(Json(state.agy_permissions_patch(&patch).await?))
 }
 
 async fn voice_start(State(state): State<Arc<AppState>>) -> ApiResult {

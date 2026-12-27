@@ -14,6 +14,37 @@ pub const DEFAULT_PERSIAN_RULES: &str = r#"When you write in Persian, strictly f
 - Write natural, fluent, professional Persian. Keep code, shell commands, file paths, identifiers, URLs and technical terms in English and LTR; do not translate them.
 - Do not answer in Arabic or Dari; use standard Iranian Persian unless the user asks otherwise."#;
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_dirs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_default_customizations: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide_mcp_enabled: Option<bool>,
+}
+
+impl ProjectOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.sandbox_enabled.is_none()
+            && self.extra_dirs.is_none()
+            && self.include_default_customizations.is_none()
+            && self.ide_mcp_enabled.is_none()
+    }
+}
+
+fn normalize_project_key(cwd: &str) -> String {
+    let trimmed = cwd.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".into()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -75,6 +106,8 @@ pub struct Config {
     pub include_default_customizations: bool,
     #[serde(default)]
     pub ide_mcp_enabled: bool,
+    #[serde(default)]
+    pub project_overrides: HashMap<String, ProjectOverrides>,
 }
 
 fn default_queued_messages() -> String {
@@ -143,11 +176,37 @@ impl Default for Config {
             extra_dirs: Vec::new(),
             include_default_customizations: true,
             ide_mcp_enabled: false,
+            project_overrides: HashMap::new(),
         }
     }
 }
 
 impl Config {
+    pub fn effective_project_options(&self, cwd: &str) -> (bool, Vec<String>, bool, bool) {
+        let key = normalize_project_key(cwd);
+        let ov = self
+            .project_overrides
+            .get(&key)
+            .or_else(|| self.project_overrides.get(cwd));
+        let sandbox = ov
+            .and_then(|o| o.sandbox_enabled)
+            .unwrap_or(self.sandbox_enabled);
+        let extra_dirs = ov
+            .and_then(|o| o.extra_dirs.as_ref())
+            .unwrap_or(&self.extra_dirs)
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let include_defaults = ov
+            .and_then(|o| o.include_default_customizations)
+            .unwrap_or(self.include_default_customizations);
+        let ide_mcp = ov
+            .and_then(|o| o.ide_mcp_enabled)
+            .unwrap_or(self.ide_mcp_enabled);
+        (sandbox, extra_dirs, include_defaults, ide_mcp)
+    }
+
     pub fn patch(&mut self, patch: &Value) {
         if let Some(v) = patch.get("language").and_then(Value::as_str) {
             self.language = v.to_string();
@@ -255,6 +314,34 @@ impl Config {
         if let Some(v) = patch.get("ideMcpEnabled").and_then(Value::as_bool) {
             self.ide_mcp_enabled = v;
         }
+        if let Some(obj) = patch.get("projectOverrides").and_then(Value::as_object) {
+            let mut next = HashMap::new();
+            for (raw_key, val) in obj {
+                let key = normalize_project_key(raw_key);
+                if val.is_null() {
+                    continue;
+                }
+                if let Ok(mut ov) = serde_json::from_value::<ProjectOverrides>(val.clone()) {
+                    if let Some(dirs) = ov.extra_dirs.take() {
+                        ov.extra_dirs = Some(
+                            dirs.into_iter()
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| {
+                                    !s.is_empty()
+                                        && s.len() <= 1024
+                                        && !s.chars().any(|c| c.is_control())
+                                })
+                                .take(32)
+                                .collect(),
+                        );
+                    }
+                    if !ov.is_empty() {
+                        next.insert(key, ov);
+                    }
+                }
+            }
+            self.project_overrides = next;
+        }
         if let Some(v) = patch.get("queuedMessages").and_then(Value::as_str) {
             self.queued_messages = match v {
                 "send-immediately" | "sendImmediately" | "immediate" | "now" => {
@@ -298,4 +385,38 @@ pub fn save(path: &PathBuf, cfg: &Config) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     fs::write(path, text).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn resolves_per_project_overrides_with_global_fallback() {
+        let mut cfg = Config::default();
+        cfg.sandbox_enabled = false;
+        cfg.extra_dirs = vec!["/global".into()];
+        cfg.include_default_customizations = true;
+        cfg.ide_mcp_enabled = false;
+        cfg.patch(&json!({
+            "projectOverrides": {
+                "/home/u/app/": {
+                    "sandboxEnabled": true,
+                    "extraDirs": [" /shared ", ""],
+                    "ideMcpEnabled": true
+                },
+                "/home/u/empty": {}
+            }
+        }));
+        assert!(!cfg.project_overrides.contains_key("/home/u/empty"));
+        assert_eq!(
+            cfg.effective_project_options("/home/u/app"),
+            (true, vec!["/shared".to_string()], true, true)
+        );
+        assert_eq!(
+            cfg.effective_project_options("/home/u/other"),
+            (false, vec!["/global".to_string()], true, false)
+        );
+    }
 }

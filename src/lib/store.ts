@@ -76,6 +76,33 @@ export const workspaceData = ref<any | null>(null)
 export const workspaceLoading = ref(false)
 export const workspaceError = ref<string | null>(null)
 export const filesOpenFileRequest = ref<string | null>(null)
+export const paletteOpen = ref(false)
+export const agentViewOpen = ref(false)
+export const agentViewData = ref<any[]>([])
+export const agentViewLoading = ref(false)
+export const agentViewError = ref<string | null>(null)
+
+export async function refreshAgentView() {
+  agentViewLoading.value = true
+  try {
+    const res = await api.get<any>('/api/agent-view')
+    agentViewData.value = Array.isArray(res?.sessions) ? res.sessions : []
+    agentViewError.value = null
+  } catch (e: any) {
+    agentViewError.value = e?.message || String(e)
+  } finally {
+    agentViewLoading.value = false
+  }
+}
+
+export function toggleAgentView() {
+  agentViewOpen.value = !agentViewOpen.value
+  if (agentViewOpen.value) void refreshAgentView()
+}
+
+export function togglePalette() {
+  paletteOpen.value = !paletteOpen.value
+}
 
 let hostCtxQueue: Record<string, any> = {}
 let hostCtxTimer: ReturnType<typeof setTimeout> | null = null
@@ -929,6 +956,24 @@ export async function renameSession(sessionId: string, title: string) {
     snapshot.value.title = clean
   }
   if (res) toast(t('sessionRenamed'), 'success')
+}
+
+export async function compactSession(sessionId: string, cwd: string) {
+  try {
+    const res = await api.post('/api/cli', {
+      args: ['conversations', 'compact', '-y', sessionId],
+      cwd,
+    })
+    if (res?.code && res.code !== 0) {
+      toast(String(res.stderr || res.stdout || 'compact failed').trim(), 'error')
+      return false
+    }
+    toast(t('compactDone'), 'success')
+    return true
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+    return false
+  }
 }
 
 export async function deleteSession(sessionId: string, cwd: string) {

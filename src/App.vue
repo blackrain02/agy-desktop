@@ -15,6 +15,8 @@ import {
   FolderTree,
   SquareTerminal,
   FolderKanban,
+  Bell,
+  Search,
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 import ChatView from './components/ChatView.vue'
@@ -30,6 +32,8 @@ import FilesDrawer from './components/FilesDrawer.vue'
 import TerminalPanel from './components/TerminalPanel.vue'
 import WorktreeModal from './components/WorktreeModal.vue'
 import WorkspaceDrawer from './components/WorkspaceDrawer.vue'
+import CommandPalette from './components/CommandPalette.vue'
+import AgentViewModal from './components/AgentViewModal.vue'
 import {
   activeProject,
   agyError,
@@ -71,6 +75,11 @@ import {
   toggleMcpPanel,
   toggleTerminalPanel,
   unreadSessions,
+  agentViewOpen,
+  paletteOpen,
+  toggleAgentView,
+  togglePalette,
+  runningSessions,
 } from './lib/store'
 import { t } from './lib/i18n'
 
@@ -87,6 +96,14 @@ const changesCount = computed(() => {
   return Number(g.total ?? (g.staged?.length || 0) + (g.unstaged?.length || 0) + (g.untracked?.length || 0))
 })
 const mcpCount = computed(() => (mcpData.value?.servers || []).length)
+const needsYouCount = computed(() => {
+  const ids = new Set<string>([
+    ...permissions.value.map((p) => p.sessionId),
+    ...Object.keys(unreadSessions.value),
+    ...Object.keys(runningSessions.value),
+  ])
+  return ids.size
+})
 watch(unreadCount, (n) => {
   document.title = n > 0 ? `(${n}) agy desktop` : 'agy desktop'
 }, { immediate: true })
@@ -155,7 +172,10 @@ function onGlobalKeydown(e: KeyboardEvent) {
     changesOpen.value ||
     mcpOpen.value ||
     filesOpen.value ||
-    worktreeModalOpen.value
+    worktreeModalOpen.value ||
+    workspaceOpen.value ||
+    paletteOpen.value ||
+    agentViewOpen.value
   ) {
     return
   }
@@ -275,6 +295,33 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            class="rounded-lg p-2 text-muted transition-colors hover:bg-panel2 hover:text-text"
+            :title="`${t('commandPalette')} (Ctrl+K)`"
+            data-palette-button
+            @click="togglePalette()"
+          >
+            <Search class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="relative rounded-lg p-2 transition-colors"
+            :class="
+              agentViewOpen
+                ? 'bg-panel2 text-text'
+                : 'text-muted hover:bg-panel2 hover:text-text'
+            "
+            :title="t('agentViewTitle')"
+            data-agent-view-button
+            @click="toggleAgentView()"
+          >
+            <Bell class="h-3.5 w-3.5" />
+            <span
+              v-if="needsYouCount > 0"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warn px-1 text-[9px] font-bold leading-none text-[#0b1020]"
+            >{{ needsYouCount > 99 ? '99+' : needsYouCount }}</span>
+          </button>
           <button
             v-if="activeProject"
             type="button"
@@ -411,6 +458,8 @@ onBeforeUnmount(() => {
     <FilesDrawer />
     <WorktreeModal />
     <WorkspaceDrawer />
+    <CommandPalette />
+    <AgentViewModal />
 
     <!-- toasts -->
     <Teleport to="body">

@@ -18,6 +18,7 @@ import {
   filesOpen,
   openFileInFilesDrawer,
   refreshWorkspaceContext,
+  snapshot,
   workspaceData,
   workspaceError,
   workspaceLoading,
@@ -38,6 +39,40 @@ const changedFiles = computed<any[]>(() => {
   for (const f of g.unstaged || []) out.push({ ...f, group: 'unstaged' })
   for (const f of g.untracked || []) out.push({ ...f, group: 'untracked' })
   return out
+})
+
+const SUBAGENT_TOOLS = new Set([
+  'invoke_subagent',
+  'manage_subagents',
+  'manage_task',
+  'schedule',
+  'run_workflow',
+])
+const subagentsAndTasks = computed(() => {
+  const msgs = snapshot.value?.messages || []
+  const out: { id: string; name: string; label: string; status: string }[] = []
+  for (const m of msgs) {
+    for (const p of m.parts || []) {
+      if (p?.type !== 'tool') continue
+      const name = String(p.name || '')
+      if (!SUBAGENT_TOOLS.has(name)) continue
+      const raw = p.rawInput || p.args || {}
+      const label =
+        raw.Role ||
+        raw.Description ||
+        raw.Prompt?.slice?.(0, 60) ||
+        raw.Action ||
+        p.title ||
+        name
+      out.push({
+        id: String(p.id || p.toolCallId || out.length),
+        name,
+        label: String(label),
+        status: String(p.status || 'pending'),
+      })
+    }
+  }
+  return out.reverse().slice(0, 16)
 })
 
 function refresh() {
@@ -227,6 +262,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                   :title="sk.description || ''"
                 >{{ sk.name }}</span>
                 <span v-if="skills.length > 24" class="text-[10px] text-muted">+{{ skills.length - 24 }}</span>
+              </div>
+            </div>
+
+            <!-- subagents & background tasks -->
+            <div v-if="subagentsAndTasks.length" class="mb-3 rounded-xl border border-border/70 bg-panel2/25 p-3">
+              <div class="mb-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+                {{ t('subagentsAndTasks') }} ({{ subagentsAndTasks.length }})
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <div
+                  v-for="item in subagentsAndTasks"
+                  :key="item.id"
+                  class="flex items-center gap-2 rounded-lg border border-border/60 bg-panel px-2.5 py-1.5 text-[11px]"
+                >
+                  <span class="mono shrink-0 text-[10px] text-accent" dir="ltr">{{ item.name }}</span>
+                  <span class="min-w-0 flex-1 truncate text-text/85">{{ item.label }}</span>
+                  <span
+                    class="shrink-0 rounded px-1.5 py-0.5 text-[9.5px]"
+                    :class="{
+                      'bg-accent-soft text-accent': item.status === 'in_progress',
+                      'bg-success/10 text-success': item.status === 'completed',
+                      'bg-danger-soft text-danger': item.status === 'failed' || item.status === 'error',
+                      'bg-panel2 text-muted': item.status !== 'in_progress' && item.status !== 'completed' && item.status !== 'failed' && item.status !== 'error',
+                    }"
+                  >{{ item.status }}</span>
+                </div>
               </div>
             </div>
 

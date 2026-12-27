@@ -72,6 +72,12 @@ const cliActionOutput = ref('')
 const convOlderThan = ref('')
 const convMinSize = ref('')
 const convKeepRecent = ref(0)
+const permAllowText = ref('')
+const permAskText = ref('')
+const permDenyText = ref('')
+const permLoading = ref(false)
+const permSaving = ref(false)
+const permPath = ref('')
 const cliActions: { id: string; args: string[]; label: string }[] = [
   { id: 'srv-status', args: ['server', 'status'], label: 'Server status' },
   { id: 'srv-start', args: ['server', 'start'], label: 'Start server' },
@@ -117,6 +123,7 @@ watch(settingsOpen, (open) => {
   void loadUsage()
   void loadDevices()
   void loadManage()
+  void loadAgyPermissions()
 })
 
 watch(tab, (v) => {
@@ -292,6 +299,98 @@ function runCleanNow() {
 function undoCompact() {
   if (!confirm(t('undoCompactConfirm'))) return
   void runCliSection('compact-undo', ['conversations', 'compact', '--undo'])
+}
+
+function deleteCompactBackups() {
+  if (!confirm(t('deleteBackupsConfirm'))) return
+  void runCliSection('compact-del-backups', ['conversations', 'compact', '--delete-backups', '-y'])
+}
+
+function linesToList(raw: string): string[] {
+  return raw
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+async function loadAgyPermissions() {
+  permLoading.value = true
+  try {
+    const res = await api.get<any>('/api/agy/settings')
+    permPath.value = String(res?.path || '')
+    permAllowText.value = (Array.isArray(res?.allow) ? res.allow : []).join('\n')
+    permAskText.value = (Array.isArray(res?.ask) ? res.ask : []).join('\n')
+    permDenyText.value = (Array.isArray(res?.deny) ? res.deny : []).join('\n')
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    permLoading.value = false
+  }
+}
+
+async function saveAgyPermissions() {
+  permSaving.value = true
+  try {
+    const res = await api.patch<any>('/api/agy/settings', {
+      allow: linesToList(permAllowText.value),
+      ask: linesToList(permAskText.value),
+      deny: linesToList(permDenyText.value),
+    })
+    permAllowText.value = (Array.isArray(res?.allow) ? res.allow : []).join('\n')
+    permAskText.value = (Array.isArray(res?.ask) ? res.ask : []).join('\n')
+    permDenyText.value = (Array.isArray(res?.deny) ? res.deny : []).join('\n')
+    toast(t('agyPermissionsSaved'), 'success')
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  } finally {
+    permSaving.value = false
+  }
+}
+
+function currentOverrideKey(): string {
+  return (activeProject.value || '').trim().replace(/\/+$/, '') || ''
+}
+
+function getOverride(field: 'sandboxEnabled' | 'includeDefaultCustomizations' | 'ideMcpEnabled'): string {
+  const key = currentOverrideKey()
+  const ov = form.value?.projectOverrides?.[key]
+  if (!ov || ov[field] === undefined) return 'inherit'
+  return ov[field] ? 'on' : 'off'
+}
+
+function setOverride(
+  field: 'sandboxEnabled' | 'includeDefaultCustomizations' | 'ideMcpEnabled',
+  mode: string,
+) {
+  if (!form.value) return
+  const key = currentOverrideKey()
+  if (!key) return
+  const map = { ...(form.value.projectOverrides || {}) }
+  const cur = { ...(map[key] || {}) }
+  if (mode === 'inherit') delete cur[field]
+  else cur[field] = mode === 'on'
+  if (Object.keys(cur).length === 0) delete map[key]
+  else map[key] = cur
+  form.value.projectOverrides = map
+}
+
+function getOverrideExtraDirs(): string {
+  const key = currentOverrideKey()
+  return (form.value?.projectOverrides?.[key]?.extraDirs || []).join('\n')
+}
+
+function setOverrideExtraDirs(raw: string) {
+  if (!form.value) return
+  const key = currentOverrideKey()
+  if (!key) return
+  const list = linesToList(raw)
+  const map = { ...(form.value.projectOverrides || {}) }
+  const cur = { ...(map[key] || {}) }
+  if (list.length === 0) delete cur.extraDirs
+  else cur.extraDirs = list
+  if (Object.keys(cur).length === 0) delete map[key]
+  else map[key] = cur
+  form.value.projectOverrides = map
 }
 
 async function unpairRemote() {
@@ -649,6 +748,62 @@ async function doLogout() {
                       @input="form.extraDirs = ($event.target as HTMLTextAreaElement).value.split('\n').map((s) => s.trim()).filter(Boolean)"
                     ></textarea>
                     <p class="mt-1.5 text-[11px] leading-5 text-muted">{{ t('extraDirsHint') }}</p>
+                  </div>
+                  <div v-if="activeProject" class="mb-5 max-w-lg rounded-xl border border-border bg-panel2/30 p-3">
+                    <div class="mb-1 text-xs font-semibold">{{ t('projectOverridesTitle') }}</div>
+                    <p class="mb-3 text-[11px] leading-5 text-muted">
+                      {{ t('projectOverridesHint', { path: activeProject }) }}
+                    </p>
+                    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <label class="text-[11px]">
+                        <span class="mb-1 block text-muted">sandbox</span>
+                        <select
+                          :value="getOverride('sandboxEnabled')"
+                          class="w-full rounded-lg border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none"
+                          @change="setOverride('sandboxEnabled', ($event.target as HTMLSelectElement).value)"
+                        >
+                          <option value="inherit">{{ t('useGlobalDefault') }}</option>
+                          <option value="on">{{ t('forceOn') }}</option>
+                          <option value="off">{{ t('forceOff') }}</option>
+                        </select>
+                      </label>
+                      <label class="text-[11px]">
+                        <span class="mb-1 block text-muted">defaults</span>
+                        <select
+                          :value="getOverride('includeDefaultCustomizations')"
+                          class="w-full rounded-lg border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none"
+                          @change="setOverride('includeDefaultCustomizations', ($event.target as HTMLSelectElement).value)"
+                        >
+                          <option value="inherit">{{ t('useGlobalDefault') }}</option>
+                          <option value="on">{{ t('forceOn') }}</option>
+                          <option value="off">{{ t('forceOff') }}</option>
+                        </select>
+                      </label>
+                      <label class="text-[11px]">
+                        <span class="mb-1 block text-muted">IDE MCP</span>
+                        <select
+                          :value="getOverride('ideMcpEnabled')"
+                          class="w-full rounded-lg border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none"
+                          @change="setOverride('ideMcpEnabled', ($event.target as HTMLSelectElement).value)"
+                        >
+                          <option value="inherit">{{ t('useGlobalDefault') }}</option>
+                          <option value="on">{{ t('forceOn') }}</option>
+                          <option value="off">{{ t('forceOff') }}</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="mt-2.5">
+                      <label class="mb-1 block text-[11px] text-muted">{{ t('extraDirsLabel') }}</label>
+                      <textarea
+                        :value="getOverrideExtraDirs()"
+                        rows="2"
+                        dir="ltr"
+                        class="mono w-full resize-none rounded-lg border border-border bg-panel2 px-2.5 py-1.5 text-[11px] leading-5 outline-none focus:border-accent/50"
+                        placeholder="/home/user/extra-dir"
+                        @input="setOverrideExtraDirs(($event.target as HTMLTextAreaElement).value)"
+                      ></textarea>
+                      <p class="mt-1 text-[10.5px] text-muted">{{ t('overrideExtraDirsHint') }}</p>
+                    </div>
                   </div>
                   <div class="mb-5 max-w-lg">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('queuedMessagesModeLabel') }}</label>
@@ -1067,6 +1222,14 @@ async function doLogout() {
                       <div v-if="pluginItems.length === 0" class="py-2 text-[11px] text-muted">No plugins installed.</div>
                       <div v-for="(p, idx) in pluginItems" :key="p.name || p.id || idx" class="mb-1.5 flex items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11px]">
                         <span class="min-w-0 flex-1 truncate font-medium" dir="ltr">{{ p.name || p.id || JSON.stringify(p) }}</span>
+                        <span
+                          v-if="p.needsReview || p.needs_review || p.status === 'needs_review'"
+                          class="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 text-[9.5px] font-medium text-warn"
+                        >{{ t('pluginNeedsReview') }}</span>
+                        <span
+                          v-if="Array.isArray(p.hooks) && p.hooks.length"
+                          class="shrink-0 rounded bg-panel2 px-1.5 py-0.5 text-[9.5px] text-muted"
+                        >{{ t('pluginHooksCount', { count: p.hooks.length }) }}</span>
                         <button type="button" class="rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-text" @click="togglePlugin(p)">
                           {{ (p.enabled === true || p.status === 'enabled') ? 'Disable' : 'Enable' }}
                         </button>
@@ -1150,7 +1313,46 @@ async function doLogout() {
                       <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-preview', ['conversations', 'compact', '--dry-run'])">Preview compact</button>
                       <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-run', ['conversations', 'compact', '-y'])">Compact now</button>
                       <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="undoCompact()">Undo compact</button>
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-danger/30 bg-danger-soft px-2 py-1 text-[10.5px] text-danger hover:bg-danger/20 disabled:opacity-40" @click="deleteCompactBackups()">Delete backups</button>
                     </div>
+                  </div>
+
+                  <!-- agy permission rules (settings.json) -->
+                  <div class="mb-5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <div class="mb-1 flex items-center justify-between gap-2">
+                      <span class="text-xs font-semibold">{{ t('agyPermissionsTitle') }}</span>
+                      <button
+                        type="button"
+                        class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text"
+                        @click="loadAgyPermissions()"
+                      >
+                        <RefreshCw class="h-3 w-3" :class="permLoading ? 'spin' : ''" />
+                      </button>
+                    </div>
+                    <p class="mb-2 text-[11px] leading-5 text-muted">{{ t('agyPermissionsHint') }}</p>
+                    <div v-if="permPath" class="mono mb-2 truncate text-[10px] text-muted" dir="ltr">{{ permPath }}</div>
+                    <div class="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <label class="text-[10.5px]">
+                        <span class="mb-1 block font-medium text-success">allow</span>
+                        <textarea v-model="permAllowText" rows="4" dir="ltr" class="mono w-full resize-y rounded-md border border-border bg-panel2 px-2 py-1.5 text-[10.5px] leading-5 outline-none focus:border-accent/50" placeholder="command(git status)"></textarea>
+                      </label>
+                      <label class="text-[10.5px]">
+                        <span class="mb-1 block font-medium text-warn">ask</span>
+                        <textarea v-model="permAskText" rows="4" dir="ltr" class="mono w-full resize-y rounded-md border border-border bg-panel2 px-2 py-1.5 text-[10.5px] leading-5 outline-none focus:border-accent/50" placeholder="command(rm *)"></textarea>
+                      </label>
+                      <label class="text-[10.5px]">
+                        <span class="mb-1 block font-medium text-danger">deny</span>
+                        <textarea v-model="permDenyText" rows="4" dir="ltr" class="mono w-full resize-y rounded-md border border-border bg-panel2 px-2 py-1.5 text-[10.5px] leading-5 outline-none focus:border-accent/50" placeholder="file(/etc/shadow)"></textarea>
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      :disabled="permSaving || permLoading"
+                      class="rounded-lg bg-accent px-3 py-1.5 text-[11px] font-semibold text-[#0b1020] hover:bg-accent-strong disabled:opacity-40"
+                      @click="saveAgyPermissions()"
+                    >
+                      {{ t('agyPermissionsSave') }}
+                    </button>
                   </div>
 
                   <div>

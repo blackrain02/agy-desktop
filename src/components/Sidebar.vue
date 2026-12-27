@@ -16,11 +16,13 @@ import {
   LoaderCircle,
   GitFork,
   ChevronDown,
+  Minimize2,
 } from 'lucide-vue-next'
 import {
   accountsOpen,
   activeAccountName,
   activeProject,
+  compactSession,
   config,
   deleteSession,
   isSessionRunning,
@@ -155,6 +157,10 @@ async function removeSession(s: { sessionId: string; title?: string }) {
   const title = titleOf(s)
   if (!confirm(t('deleteSessionConfirm', { title }))) return
   await deleteSession(s.sessionId, activeProject.value)
+}
+
+async function runCompactSession(s: { sessionId: string }) {
+  await compactSession(s.sessionId, activeProject.value)
 }
 </script>
 
@@ -338,6 +344,14 @@ async function removeSession(s: { sessionId: string; title?: string }) {
                 @click.stop="startRename(s)"
               >
                 <Pencil class="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                class="rounded-md p-1 text-muted transition-colors hover:bg-panel3 hover:text-text"
+                :title="t('compactSession')"
+                @click.stop="runCompactSession(s)"
+              >
+                <Minimize2 class="h-3 w-3" />
               </button>
               <button
                 type="button"

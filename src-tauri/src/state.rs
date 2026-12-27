@@ -148,6 +148,7 @@ pub struct AppState {
     pub host_context_file_wsl: String,
     pub workspace_snapshot: Mutex<Value>,
     pub mcp_status_cache: Mutex<Option<(Instant, HashMap<String, String>)>>,
+    pub agy_settings_lock: Mutex<()>,
 }
 
 impl AppState {
@@ -196,6 +197,7 @@ impl AppState {
             host_context_file_wsl,
             workspace_snapshot: Mutex::new(json!({})),
             mcp_status_cache: Mutex::new(None),
+            agy_settings_lock: Mutex::new(()),
             api_token: std::env::var("AGY_DESKTOP_TOKEN")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
@@ -227,15 +229,9 @@ impl AppState {
         let cfg = self.config.lock().await.clone();
         let agent = cfg.agent.clone().filter(|s| !s.is_empty());
         let skip = cfg.dangerously_skip_permissions;
-        let sandbox = cfg.sandbox_enabled;
-        let extra_dirs: Vec<String> = cfg
-            .extra_dirs
-            .iter()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        let include_defaults = cfg.include_default_customizations;
-        let ide_port = if cfg.ide_mcp_enabled {
+        let (sandbox, extra_dirs, include_defaults, ide_mcp_enabled) =
+            cfg.effective_project_options(cwd);
+        let ide_port = if ide_mcp_enabled {
             match self.ensure_host_mcp_port().await {
                 Ok(port) => port,
                 Err(e) => {
@@ -1146,6 +1142,108 @@ impl AppState {
         }))
     }
 
+    pub async fn agent_view(self: &Arc<Self>) -> Value {
+        let pending: Vec<Value> = {
+            let map = self.pending_permissions.lock().await;
+            map.iter()
+                .map(|(id, p)| json!({"id": id, "sessionId": p.session_id}))
+                .collect()
+        };
+        let handles: Vec<Arc<SessionHandle>> = self.sessions.lock().await.values().cloned().collect();
+        let mut items: Vec<Value> = Vec::new();
+        for h in handles {
+            let snap = h.snapshot.lock().await.clone();
+            let pending_count = pending
+                .iter()
+                .filter(|p| p.get("sessionId").and_then(Value::as_str) == Some(snap.session_id.as_str()))
+                .count();
+            let queued_count = h.queued.lock().await.len();
+            let has_error = snap.error.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+            let needs_attention = pending_count > 0 || has_error;
+            let title = if !snap.title.trim().is_empty() {
+                snap.title.trim().to_string()
+            } else {
+                first_user_text(&snap)
+            };
+            items.push(json!({
+                "sessionId": snap.session_id,
+                "cwd": snap.cwd,
+                "title": title,
+                "running": snap.running,
+                "queuedCount": queued_count,
+                "pendingPermissions": pending_count,
+                "error": snap.error,
+                "needsAttention": needs_attention,
+                "updatedAt": snap.updated_at,
+            }));
+        }
+        items.sort_by(|a, b| {
+            let pa = a.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
+            let pb = b.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
+            pb.cmp(&pa).then_with(|| {
+                let ra = a.get("running").and_then(Value::as_bool).unwrap_or(false);
+                let rb = b.get("running").and_then(Value::as_bool).unwrap_or(false);
+                rb.cmp(&ra)
+            }).then_with(|| {
+                let ta = a.get("updatedAt").and_then(Value::as_i64).unwrap_or(0);
+                let tb = b.get("updatedAt").and_then(Value::as_i64).unwrap_or(0);
+                tb.cmp(&ta)
+            })
+        });
+        json!({ "sessions": items })
+    }
+
+    fn agy_settings_path(&self) -> String {
+        format!(
+            "{}/.gemini/antigravity-cli/settings.json",
+            self.home.trim_end_matches('/')
+        )
+    }
+
+    pub async fn agy_permissions_get(&self) -> Value {
+        let path = self.agy_settings_path();
+        let host = wsl::to_host_path(&self.distro, &path);
+        let root = std::fs::read_to_string(&host)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .unwrap_or_else(|| json!({}));
+        let perms = extract_permissions_lists(&root);
+        json!({
+            "path": path,
+            "allow": perms.0,
+            "ask": perms.1,
+            "deny": perms.2,
+        })
+    }
+
+    pub async fn agy_permissions_patch(&self, patch: &Value) -> Result<Value, String> {
+        let _guard = self.agy_settings_lock.lock().await;
+        let path = self.agy_settings_path();
+        let host = wsl::to_host_path(&self.distro, &path);
+        if let Ok(meta) = std::fs::symlink_metadata(&host) {
+            if meta.file_type().is_symlink() {
+                return Err(format!("refusing to write symlinked settings file: {path}"));
+            }
+        }
+        let mut root = match std::fs::read_to_string(&host) {
+            Ok(text) => serde_json::from_str::<Value>(&text)
+                .map_err(|e| format!("cannot parse {path}: {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+            Err(e) => return Err(format!("cannot read {path}: {e}")),
+        };
+        apply_permissions_patch(&mut root, patch)?;
+        let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+        wsl::write_secure_text(&self.distro, &path, &text)?;
+        let perms = extract_permissions_lists(&root);
+        Ok(json!({
+            "ok": true,
+            "path": path,
+            "allow": perms.0,
+            "ask": perms.1,
+            "deny": perms.2,
+        }))
+    }
+
     pub async fn status(self: &Arc<Self>) -> Value {
         {
             let cache = self.status_cache.lock().await;
@@ -1727,6 +1825,75 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+fn string_list_at(root: &Value, key: &str) -> Vec<String> {
+    root.get("permissions")
+        .and_then(|p| p.get(key))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn extract_permissions_lists(root: &Value) -> (Vec<String>, Vec<String>, Vec<String>) {
+    (
+        string_list_at(root, "allow"),
+        string_list_at(root, "ask"),
+        string_list_at(root, "deny"),
+    )
+}
+
+fn sanitize_rule_list(arr: &[Value], key: &str) -> Result<Vec<String>, String> {
+    const MAX_RULES: usize = 500;
+    const MAX_RULE_LEN: usize = 1024;
+    if arr.len() > MAX_RULES {
+        return Err(format!("too many rules in {key} (max {MAX_RULES})"));
+    }
+    let mut cleaned = Vec::new();
+    for item in arr {
+        let Some(raw) = item.as_str() else {
+            return Err(format!("rules in {key} must be strings"));
+        };
+        let s = raw.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if s.len() > MAX_RULE_LEN {
+            return Err(format!("rule in {key} is too long (max {MAX_RULE_LEN} bytes)"));
+        }
+        if s.chars().any(|c| c.is_control()) {
+            return Err(format!("rule in {key} contains invalid control characters"));
+        }
+        if !cleaned.iter().any(|existing: &String| existing == s) {
+            cleaned.push(s.to_string());
+        }
+    }
+    Ok(cleaned)
+}
+
+fn apply_permissions_patch(root: &mut Value, patch: &Value) -> Result<(), String> {
+    let root_obj = root
+        .as_object_mut()
+        .ok_or("settings.json root must be a JSON object")?;
+    let perms = root_obj
+        .entry("permissions".to_string())
+        .or_insert_with(|| json!({}));
+    let perms_obj = perms
+        .as_object_mut()
+        .ok_or("settings.json permissions must be a JSON object")?;
+    for key in ["allow", "ask", "deny"] {
+        if let Some(arr) = patch.get(key).and_then(Value::as_array) {
+            let cleaned = sanitize_rule_list(arr, key)?;
+            perms_obj.insert(key.to_string(), json!(cleaned));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1769,6 +1936,36 @@ mod tests {
         assert_eq!(normalize_linux_path("/home/a/b/../c"), "/home/a/c");
         assert_eq!(normalize_linux_path("/home/a/./x//y"), "/home/a/x/y");
         assert_eq!(normalize_linux_path("/home/a/../../etc"), "/etc");
+    }
+
+    #[test]
+    fn patches_agy_permissions_preserving_other_keys() {
+        let mut root = json!({
+            "model": "Gemini Helium (High)",
+            "permissions": {
+                "allow": ["command(ls)"],
+                "ask": ["command(rm *)"],
+                "extraKey": true
+            }
+        });
+        apply_permissions_patch(
+            &mut root,
+            &json!({
+                "allow": [" command(ls) ", "", "command(git status)"],
+                "deny": ["file(/etc/shadow)"]
+            }),
+        )
+        .unwrap();
+        assert_eq!(root["model"], json!("Gemini Helium (High)"));
+        assert_eq!(root["permissions"]["extraKey"], json!(true));
+        let (allow, ask, deny) = extract_permissions_lists(&root);
+        assert_eq!(allow, vec!["command(ls)", "command(git status)"]);
+        assert_eq!(ask, vec!["command(rm *)"]);
+        assert_eq!(deny, vec!["file(/etc/shadow)"]);
+        assert!(apply_permissions_patch(&mut root, &json!({"allow": ["bad\nrule"]})).is_err());
+        assert!(apply_permissions_patch(&mut root, &json!({"deny": [123]})).is_err());
+        apply_permissions_patch(&mut root, &json!({"allow": ["dup", " dup "]})).unwrap();
+        assert_eq!(extract_permissions_lists(&root).0, vec!["dup"]);
     }
 
     #[test]

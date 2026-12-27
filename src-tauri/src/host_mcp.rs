@@ -290,6 +290,8 @@ impl AppState {
             .await
             .unwrap_or_else(|_| json!({"isRepo": false, "staged": [], "unstaged": [], "untracked": [], "total": 0}));
         let cfg = self.config.lock().await.clone();
+        let (sandbox_enabled, extra_dirs, include_default_customizations, ide_mcp_enabled) =
+            cfg.effective_project_options(&cwd);
         let value = json!({
             "cwd": cwd,
             "files": files,
@@ -297,11 +299,12 @@ impl AppState {
             "mcp": mcp,
             "git": git,
             "persianRulesEnabled": cfg.persian_rules_enabled,
-            "sandboxEnabled": cfg.sandbox_enabled,
-            "extraDirs": cfg.extra_dirs,
-            "includeDefaultCustomizations": cfg.include_default_customizations,
-            "ideMcpEnabled": cfg.ide_mcp_enabled,
+            "sandboxEnabled": sandbox_enabled,
+            "extraDirs": extra_dirs,
+            "includeDefaultCustomizations": include_default_customizations,
+            "ideMcpEnabled": ide_mcp_enabled,
             "ideMcpPort": *self.host_mcp_port.lock().await,
+            "hasProjectOverride": cfg.project_overrides.contains_key(cwd.trim_end_matches('/')),
         });
         *self.workspace_snapshot.lock().await = value.clone();
         self.write_host_context_file(&self.host_context.lock().await.clone());
