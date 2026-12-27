@@ -482,8 +482,8 @@ export function startNewDraft() {
   focusTick.value++
 }
 
-export async function loadSession(sessionId: string) {
-  const cwd = activeProject.value
+export async function loadSession(sessionId: string, sessionCwd?: string) {
+  const cwd = sessionCwd || activeProject.value
   if (!cwd) return
   const previous = snapshot.value
   loadingSession.value = true
@@ -539,6 +539,27 @@ async function pollSessionUsage(sessionId: string) {
       contextLoading.value = false
     }
   }
+}
+
+export async function openGlobalSession(item: { sessionId: string; cwd?: string }) {
+  const cwd = item.cwd || activeProject.value
+  if (!cwd) return
+  if (cwd.replace(/\/+$/, '') !== activeProject.value.replace(/\/+$/, '')) {
+    if (!confirmProjectSwitch()) return
+    filesHasUnsaved.value = false
+    const cfg = config.value
+    const projects = cfg?.projects.includes(cwd) ? cfg.projects : [...(cfg?.projects || []), cwd]
+    await patchConfig({ projects, activeProject: cwd })
+    cachedCommands.value = []
+    sessions.value = []
+    startNewDraft()
+    refreshSessions()
+    refreshModels()
+    resetGitStatus()
+    mcpData.value = null
+    void refreshMcp()
+  }
+  await loadSession(item.sessionId, cwd)
 }
 
 export async function ensureSession(): Promise<string> {

@@ -49,6 +49,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/sessions", get(list_sessions))
         .route("/api/sessions/new", post(new_session))
         .route("/api/sessions/load", post(load_session))
+        .route("/api/sessions/search", get(search_sessions))
         .route("/api/sessions/{id}", get(get_session))
         .route("/api/sessions/{id}/prompt", post(prompt_session))
         .route("/api/sessions/{id}/cancel", post(cancel_session))
@@ -264,6 +265,15 @@ async fn list_sessions(
         .unwrap_or_else(|| state.home.clone());
     let sessions = state.list_sessions(&cwd).await?;
     Ok(Json(json!({"sessions": sessions})))
+}
+
+async fn search_sessions(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let query = q.get("q").map(String::as_str).unwrap_or("");
+    let sessions = state.search_sessions(query).await?;
+    Ok(Json(json!({ "sessions": sessions })))
 }
 
 async fn new_session(

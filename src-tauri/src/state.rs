@@ -407,6 +407,57 @@ impl AppState {
         Ok(json!(sessions))
     }
 
+    pub async fn search_sessions(self: &Arc<Self>, query: &str) -> Result<Value, String> {
+        let cfg = self.config.lock().await.clone();
+        let ws_cwd = cfg.active_project.unwrap_or_else(|| self.home.clone());
+        let ws = self.ensure_workspace(&ws_cwd).await?;
+        // Passing an empty params object returns sessions across all projects, each with its cwd.
+        let res = ws.client.request("session/list", json!({})).await?;
+        let mut sessions = res
+            .get("sessions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let handles: Vec<Arc<SessionHandle>> = self.sessions.lock().await.values().cloned().collect();
+        for handle in handles {
+            let snap = handle.snapshot.lock().await.clone();
+            if sessions
+                .iter()
+                .any(|s| s.get("sessionId").and_then(Value::as_str) == Some(snap.session_id.as_str()))
+            {
+                continue;
+            }
+            let title = if !snap.title.trim().is_empty() {
+                snap.title.trim().to_string()
+            } else {
+                first_user_text(&snap)
+            };
+            sessions.insert(
+                0,
+                json!({
+                    "sessionId": snap.session_id,
+                    "cwd": snap.cwd,
+                    "title": title,
+                    "updatedAt": snap.updated_at,
+                }),
+            );
+        }
+        let q = query.trim().to_lowercase();
+        let filtered: Vec<Value> = sessions
+            .into_iter()
+            .filter(|s| {
+                if q.is_empty() {
+                    return true;
+                }
+                let title = s.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let cwd = s.get("cwd").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                title.contains(&q) || cwd.contains(&q)
+            })
+            .take(100)
+            .collect();
+        Ok(json!(filtered))
+    }
+
     pub async fn create_session(self: &Arc<Self>, cwd: &str, overrides: &Value) -> Result<SessionSnapshot, String> {
         let ws = self.ensure_workspace(cwd).await?;
         let cfg = self.config.lock().await.clone();

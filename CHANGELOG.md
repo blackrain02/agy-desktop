@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.4 — 2026-12-27
+
+- **Global session search**: searching in the sidebar now also queries sessions from all projects via a new `/api/sessions/search` endpoint (ACP `session/list` without a cwd filter) and shows them under “Other projects” with their folder path. Sessions from a different project (e.g. “CS 1.6” in a Counter-Strike folder) are no longer hidden just because they are outside the active project; clicking one adds/switches to its project and loads the session.
+
 ## v0.5.3 — 2026-12-27
 
 - **Symlink-safe file writes**: `/api/fs/write` now resolves the project root, target parent and existing target inside WSL via `realpath` and rejects symlink escapes outside the active project (with Rust tests).

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Plus,
   Settings,
@@ -26,11 +26,13 @@ import {
   isSessionRunning,
   loadSession,
   loadingSession,
+  openGlobalSession,
   projectModalOpen,
   refreshSessions,
   refreshStatus,
   renameSession,
   sessionDisplayTitle,
+  sessions,
   sessionsError,
   sessionsLoading,
   settingsOpen,
@@ -42,12 +44,57 @@ import {
   unreadSessions,
   worktreeModalOpen,
 } from '../lib/store'
+import { api } from '../lib/api'
 import { formatTime, t } from '../lib/i18n'
 import logoUrl from '../assets/antigravity-logo.svg'
 
 const search = ref('')
 const editingId = ref<string | null>(null)
 const editTitle = ref('')
+const globalResults = ref<any[]>([])
+const globalSearching = ref(false)
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+let searchSeq = 0
+
+watch(search, (val) => {
+  const q = val.trim()
+  if (searchTimer) clearTimeout(searchTimer)
+  if (!q) {
+    globalResults.value = []
+    globalSearching.value = false
+    return
+  }
+  globalSearching.value = true
+  const seq = ++searchSeq
+  searchTimer = setTimeout(async () => {
+    try {
+      const res = await api.get(`/api/sessions/search?q=${encodeURIComponent(q)}`)
+      if (seq !== searchSeq) return
+      const localIds = new Set(sessions.value.map((s) => s.sessionId))
+      const activeCwd = (activeProject.value || '').replace(/\/+$/, '')
+      globalResults.value = (Array.isArray(res.sessions) ? res.sessions : []).filter(
+        (s: any) =>
+          !localIds.has(s.sessionId) &&
+          (!s.cwd || String(s.cwd).replace(/\/+$/, '') !== activeCwd),
+      )
+    } catch {
+      if (seq === searchSeq) globalResults.value = []
+    } finally {
+      if (seq === searchSeq) globalSearching.value = false
+    }
+  }, 220)
+})
+
+async function openGlobalSessionFromSearch(s: any) {
+  const id = s?.sessionId
+  const cwd = s?.cwd
+  search.value = ''
+  if (id) await openGlobalSession({ sessionId: id, cwd })
+}
+
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
 
 function basename(path: string): string {
   if (!path) return ''
@@ -207,7 +254,7 @@ async function removeSession(s: { sessionId: string; title?: string }) {
           <span class="break-words">{{ sessionsError }}</span>
         </div>
         <div
-          v-else-if="ordered.length === 0"
+          v-else-if="ordered.length === 0 && !search.trim()"
           class="flex flex-col items-center gap-1 px-4 py-10 text-center text-xs text-muted"
         >
           <MessageSquare class="mb-1 h-5 w-5 opacity-50" />
@@ -302,6 +349,50 @@ async function removeSession(s: { sessionId: string; title?: string }) {
               </button>
             </div>
           </template>
+        </div>
+
+        <!-- global search results from other projects -->
+        <div v-if="search.trim()">
+          <div
+            v-if="globalSearching && globalResults.length === 0"
+            class="flex flex-col gap-1.5 px-2 pt-2"
+          >
+            <div v-for="i in 2" :key="i" class="flex items-start gap-2.5 px-1 py-1.5">
+              <div class="skeleton mt-0.5 h-3.5 w-3.5 shrink-0 rounded-md"></div>
+              <div class="min-w-0 flex-1">
+                <div class="skeleton h-3 w-2/3"></div>
+                <div class="skeleton mt-1.5 h-2 w-1/2"></div>
+              </div>
+            </div>
+          </div>
+          <template v-else-if="globalResults.length">
+            <div
+              class="mb-1 flex items-center justify-between px-2.5 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted"
+            >
+              <span>{{ t('otherProjectsSessions') }}</span>
+              <span class="mono">{{ globalResults.length }}</span>
+            </div>
+            <button
+              v-for="s in globalResults"
+              :key="'global:' + s.sessionId"
+              type="button"
+              class="mb-0.5 flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-start text-text/85 transition-colors hover:bg-panel2"
+              @click="openGlobalSessionFromSearch(s)"
+            >
+              <MessageSquare class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-xs font-medium">{{ titleOf(s) }}</span>
+                <span class="mono mt-0.5 block truncate text-[10px] text-muted" dir="ltr">{{ s.cwd || '' }}</span>
+              </span>
+            </button>
+          </template>
+          <div
+            v-else-if="!globalSearching && ordered.length === 0"
+            class="flex flex-col items-center gap-1 px-4 py-8 text-center text-xs text-muted"
+          >
+            <MessageSquare class="mb-1 h-5 w-5 opacity-50" />
+            <div class="font-medium">{{ t('noSearchResults') }}</div>
+          </div>
         </div>
       </div>
     </div>
