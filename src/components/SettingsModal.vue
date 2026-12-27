@@ -498,6 +498,13 @@ async function doLogout() {
                       <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('soundEnabledHint') }}</span>
                     </span>
                   </label>
+                  <label class="mb-5 flex max-w-lg cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-panel2/40 p-3">
+                    <input v-model="form.closeToTray" type="checkbox" class="mt-1 accent-[var(--accent)]" />
+                    <span>
+                      <span class="block text-xs font-medium">{{ t('closeToTrayLabel') }}</span>
+                      <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('closeToTrayHint') }}</span>
+                    </span>
+                  </label>
                   <div class="mb-5 max-w-lg">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('queuedMessagesModeLabel') }}</label>
                     <select
@@ -990,7 +997,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.5.2</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.5.3</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

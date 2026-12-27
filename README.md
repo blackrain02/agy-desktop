@@ -86,6 +86,8 @@ Stored at `%APPDATA%\agy-desktop\config.json` on Windows:
 | `voiceMaxSeconds` | maximum recording length (10–600 s, auto-stop) |
 | `voiceInputDevice` | optional microphone device name (default device when empty) |
 | `voicePushToTalk` | hold mic button to record, release to stop |
+| `queuedMessages` | `queue` (wait for current turn) or `send-immediately` (interrupt current turn) |
+| `closeToTray` | hide the window to the tray on close instead of exiting |
 | `dangerouslySkipPermissions` | auto-approve agy permissions (dangerous) |
 
 ## Build from source

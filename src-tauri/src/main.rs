@@ -98,11 +98,16 @@ fn start_backend_and_window(port: u16) -> Result<(), String> {
         });
     });
     let (url, handle, shutdown_state) = rx.recv().map_err(|e| e.to_string())??;
-    gui::run(url, move || {
-        let _ = handle.block_on(async move {
-            shutdown_state.shutdown().await;
-        });
-    })
+    let close_to_tray = shutdown_state.close_to_tray.clone();
+    gui::run(
+        url,
+        move || {
+            let _ = handle.block_on(async move {
+                shutdown_state.shutdown().await;
+            });
+        },
+        close_to_tray,
+    )
 }
 
 #[cfg(not(windows))]

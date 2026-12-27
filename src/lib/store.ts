@@ -69,6 +69,11 @@ export const worktreeModalOpen = ref(false)
 export const terminalOpen = ref(false)
 export const filesOpen = ref(false)
 export const composerInsert = ref<string | null>(null)
+export const filesHasUnsaved = ref(false)
+
+function confirmProjectSwitch(): boolean {
+  return !filesHasUnsaved.value || confirm(t('unsavedChangesConfirm'))
+}
 
 export function toggleTerminalPanel() {
   terminalOpen.value = !terminalOpen.value
@@ -89,8 +94,8 @@ export async function createWorktreeSession(name?: string, branch?: string) {
     name: name && name.trim() ? name.trim() : undefined,
     branch: branch && branch.trim() ? branch.trim() : undefined,
   })
-  await addProject(res.path)
-  return res
+  const switched = await addProject(res.path)
+  return { ...res, switched }
 }
 
 export async function refreshMcp() {
@@ -660,7 +665,9 @@ export async function patchConfig(patch: Partial<Config> | Record<string, any>):
   }
 }
 
-export async function selectProject(path: string) {
+export async function selectProject(path: string): Promise<boolean> {
+  if (!confirmProjectSwitch()) return false
+  filesHasUnsaved.value = false
   await patchConfig({ activeProject: path })
   cachedCommands.value = []
   startNewDraft()
@@ -670,11 +677,14 @@ export async function selectProject(path: string) {
   resetGitStatus()
   mcpData.value = null
   void refreshMcp()
+  return true
 }
 
-export async function addProject(path: string) {
+export async function addProject(path: string): Promise<boolean> {
   const cfg = config.value
-  if (!cfg) return
+  if (!cfg) return false
+  if (!confirmProjectSwitch()) return false
+  filesHasUnsaved.value = false
   cachedCommands.value = []
   const projects = cfg.projects.includes(path) ? cfg.projects : [...cfg.projects, path]
   await patchConfig({ projects, activeProject: path })
@@ -684,11 +694,14 @@ export async function addProject(path: string) {
   resetGitStatus()
   mcpData.value = null
   void refreshMcp()
+  return true
 }
 
 export async function removeProject(path: string) {
   const cfg = config.value
   if (!cfg) return
+  if (cfg.activeProject === path && !confirmProjectSwitch()) return
+  if (cfg.activeProject === path) filesHasUnsaved.value = false
   const projects = cfg.projects.filter((p) => p !== path)
   const active = cfg.activeProject === path ? projects[0] || null : cfg.activeProject
   await patchConfig({ projects, activeProject: active })

@@ -32,6 +32,9 @@ jobs:
       - name: Typecheck frontend
         run: bun run typecheck
 
+      - name: Lint Vue components
+        run: bun run lint:vue
+
       - name: Frontend tests
         run: bun run test
 

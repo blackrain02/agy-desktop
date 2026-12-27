@@ -54,13 +54,15 @@ function go(path: string) {
 
 async function chooseCurrent() {
   if (!currentPath.value) return
-  await addProject(currentPath.value)
+  const ok = await addProject(currentPath.value)
+  if (!ok) return
   projectModalOpen.value = false
   toast(t('saved'), 'success')
 }
 
 async function chooseExisting(path: string) {
-  await selectProject(path)
+  const ok = await selectProject(path)
+  if (!ok) return
   projectModalOpen.value = false
 }
 </script>

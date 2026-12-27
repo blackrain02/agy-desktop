@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.5.3 — 2026-12-27
+
+- **Symlink-safe file writes**: `/api/fs/write` now resolves the project root, target parent and existing target inside WSL via `realpath` and rejects symlink escapes outside the active project (with Rust tests).
+- **Unsaved file buffer protection**: switching projects now asks before switching when the file editor has unsaved changes (Cancel keeps the project and buffer), and Cancel in the project-switch prompt no longer wipes the buffer.
+- **Tab indentation**: Tab inserts two spaces and Shift+Tab dedents selected lines in the file editor.
+- **Accounts fail-closed**: active-token write-back on account switch is skipped unless both tokens expose a matching identity claim.
+- **Events/shutdown/terminal cancel**: `send-immediately` now emits `session/steering`; `shutdown()` awaits all ACP child kills via `join_all` with a timeout; terminal cancellation uses a per-run `AtomicBool` flag (no false positives) and kills the WSL-side process group via a pidfile in addition to host tree kill.
+- **git_diff path validation**: `git_diff` now validates paths with `validate_git_paths` like stage/unstage/discard.
+- **WebView2 hardening**: navigation/new-window handlers restrict the webview to its local origin and route external links through `open_url`.
+- **Close to tray setting**: optional `closeToTray` (`Settings → General`) hides the window to the tray on close instead of exiting; use the tray Quit menu to exit.
+- **CI guardrails**: added ESLint + `eslint-plugin-vue` (`vue/no-undef-components`) and a `bun run lint:vue` CI step; added Rust tests for auth middleware rules, token comparison, symlink write protection, process-group terminal cancel, and run-id sanitization.
+
 ## v0.5.2 — 2026-12-27
 
 - Fixed the per-response token total: agy’s `totalTokens` includes `cachedReadTokens` (cache hits often make up 90%+ of a long turn). The displayed total now uses uncached `inputTokens + outputTokens` (or subtracts cached read/write tokens when only `totalTokens` is available), matching the input/output/cached breakdown in the tooltip. Added Vitest coverage for cached-token exclusion.

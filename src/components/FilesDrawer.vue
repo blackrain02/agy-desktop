@@ -17,6 +17,7 @@ import {
 } from 'lucide-vue-next'
 import {
   activeProject,
+  filesHasUnsaved,
   filesOpen,
   toast,
 } from '../lib/store'
@@ -30,6 +31,7 @@ const entries = ref<{ name: string; path: string; isDir: boolean }[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 
+const editorEl = ref<HTMLTextAreaElement | null>(null)
 const selectedPath = ref<string | null>(null)
 const fileLoading = ref(false)
 const fileData = ref<any | null>(null)
@@ -137,7 +139,42 @@ function backToList() {
 
 function closePanel() {
   if (!confirmDiscard()) return
+  filesHasUnsaved.value = false
   filesOpen.value = false
+}
+
+function onEditorKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Tab') return
+  const el = editorEl.value
+  if (!el) return
+  e.preventDefault()
+  const start = el.selectionStart ?? 0
+  const end = el.selectionEnd ?? 0
+  const value = editingText.value
+  if (e.shiftKey) {
+    const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+    const nextNl = value.indexOf('\n', end)
+    const lineEnd = nextNl < 0 ? value.length : nextNl
+    const block = value.slice(lineStart, lineEnd)
+    const updated = block
+      .split('\n')
+      .map((l) => l.replace(/^ {1,2}/, ''))
+      .join('\n')
+    editingText.value = value.slice(0, lineStart) + updated + value.slice(lineEnd)
+    nextTick(() => {
+      el.focus()
+      const pos = Math.max(lineStart, start - 2)
+      el.setSelectionRange(pos, pos)
+    })
+  } else {
+    const indent = '  '
+    editingText.value = value.slice(0, start) + indent + value.slice(end)
+    nextTick(() => {
+      el.focus()
+      const pos = start + indent.length
+      el.setSelectionRange(pos, pos)
+    })
+  }
 }
 
 async function saveFile() {
@@ -176,6 +213,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 watch(filesOpen, (open) => {
+  if (!open) filesHasUnsaved.value = false
   if (open) {
     if (!currentPath.value || !currentPath.value.startsWith(rootPath.value)) {
       backToList()
@@ -187,13 +225,21 @@ watch(filesOpen, (open) => {
 })
 
 watch(
+  dirty,
+  (v) => {
+    filesHasUnsaved.value = !!v && filesOpen.value
+  },
+  { immediate: true },
+)
+
+watch(
   () => activeProject.value,
   () => {
-    if (dirty.value) {
-      if (!confirm(t('unsavedChangesConfirm'))) {
-        filesOpen.value = false
-      }
+    if (dirty.value && !confirm(t('unsavedChangesConfirm'))) {
+      // Keep the unsaved buffer intact instead of discarding it on Cancel.
+      return
     }
+    filesHasUnsaved.value = false
     selectedPath.value = null
     fileData.value = null
     error.value = null
@@ -206,7 +252,10 @@ watch(
 )
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  filesHasUnsaved.value = false
+})
 </script>
 
 <template>

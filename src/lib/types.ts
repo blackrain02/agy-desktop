@@ -23,6 +23,7 @@ export interface Config {
   voiceInputDevice: string | null
   voicePushToTalk: boolean
   queuedMessages: 'queue' | 'send-immediately'
+  closeToTray: boolean
 }
 
 export interface ModelInfo {

@@ -65,6 +65,8 @@ pub struct Config {
     pub voice_push_to_talk: bool,
     #[serde(default = "default_queued_messages")]
     pub queued_messages: String,
+    #[serde(default)]
+    pub close_to_tray: bool,
 }
 
 fn default_queued_messages() -> String {
@@ -128,6 +130,7 @@ impl Default for Config {
             voice_input_device: None,
             voice_push_to_talk: false,
             queued_messages: default_queued_messages(),
+            close_to_tray: false,
         }
     }
 }
@@ -218,6 +221,9 @@ impl Config {
         }
         if let Some(v) = patch.get("voicePushToTalk").and_then(Value::as_bool) {
             self.voice_push_to_talk = v;
+        }
+        if let Some(v) = patch.get("closeToTray").and_then(Value::as_bool) {
+            self.close_to_tray = v;
         }
         if let Some(v) = patch.get("queuedMessages").and_then(Value::as_str) {
             self.queued_messages = match v {

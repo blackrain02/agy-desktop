@@ -174,6 +174,7 @@ git status --porcelain=v1 -z --branch
         if path.is_empty() {
             return Err("path is required".into());
         }
+        validate_git_paths(&[path.clone()])?;
         let distro = self.distro.clone();
         let staged_flag = if staged { "1".to_string() } else { "0".to_string() };
         let script = r#"set -e

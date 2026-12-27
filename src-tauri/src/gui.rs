@@ -6,13 +6,14 @@ enum TrayEvent {
 }
 
 #[cfg(windows)]
-pub fn run(url: String, shutdown: impl FnOnce() + 'static) -> Result<(), String> {
+pub fn run(url: String, shutdown: impl FnOnce() + 'static, close_to_tray: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tao::window::WindowBuilder;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    use wry::WebViewBuilder;
+    use wry::{NewWindowResponse, WebViewBuilder};
 
     let mut builder = EventLoopBuilder::<TrayEvent>::with_user_event();
     let event_loop = builder.build();
@@ -72,9 +73,32 @@ pub fn run(url: String, shutdown: impl FnOnce() + 'static) -> Result<(), String>
             .map_err(|e| format!("tray icon error: {e}"))?
     };
 
+    let origin = url
+        .split('?')
+        .next()
+        .unwrap_or(&url)
+        .trim_end_matches('/')
+        .to_string();
+    let nav_prefix = format!("{origin}/");
+    let nav_origin = origin.clone();
     let webview = WebViewBuilder::new()
         .with_url(&url)
         .with_background_color((18, 18, 20, 255))
+        .with_navigation_handler(move |target| {
+            if target == nav_origin || target.starts_with(&nav_prefix) {
+                return true;
+            }
+            if target.starts_with("http://") || target.starts_with("https://") {
+                let _ = crate::wsl::open_url(&target);
+            }
+            false
+        })
+        .with_new_window_req_handler(move |target, _features| {
+            if target.starts_with("http://") || target.starts_with("https://") {
+                let _ = crate::wsl::open_url(&target);
+            }
+            NewWindowResponse::Deny
+        })
         .build(&window)
         .map_err(|e| e.to_string())?;
 
@@ -86,10 +110,14 @@ pub fn run(url: String, shutdown: impl FnOnce() + 'static) -> Result<(), String>
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if let Some(f) = shutdown.take() {
-                    f();
+                if close_to_tray.load(Ordering::Relaxed) {
+                    window.set_visible(false);
+                } else {
+                    if let Some(f) = shutdown.take() {
+                        f();
+                    }
+                    *control_flow = ControlFlow::Exit;
                 }
-                *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(TrayEvent::Show) => {
                 window.set_minimized(false);
@@ -109,6 +137,10 @@ pub fn run(url: String, shutdown: impl FnOnce() + 'static) -> Result<(), String>
 }
 
 #[cfg(not(windows))]
-pub fn run(_url: String, _shutdown: impl FnOnce() + 'static) -> Result<(), String> {
+pub fn run(
+    _url: String,
+    _shutdown: impl FnOnce() + 'static,
+    _close_to_tray: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<(), String> {
     Err("GUI window is only available on Windows".into())
 }

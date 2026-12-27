@@ -64,6 +64,37 @@ fn first_user_text(snap: &SessionSnapshot) -> String {
     String::new()
 }
 
+fn resolve_project_write_path(distro: &str, root: &str, target: &str) -> Result<String, String> {
+    let script = r#"root="$1"; target="$2"
+root_real=$(realpath "$root" 2>/dev/null) || { printf 'BAD_ROOT'; exit 0; }
+parent=$(dirname "$target")
+[ -d "$parent" ] || { printf 'NO_PARENT'; exit 0; }
+parent_real=$(realpath "$parent" 2>/dev/null) || { printf 'BAD_PARENT'; exit 0; }
+base=$(basename "$target")
+candidate="$parent_real/$base"
+if [ -e "$candidate" ] || [ -L "$candidate" ]; then
+  resolved=$(realpath "$candidate" 2>/dev/null) || { printf 'BAD_TARGET'; exit 0; }
+else
+  resolved="$parent_real/$base"
+fi
+case "$resolved" in
+  "$root_real"/*) printf '%s' "$resolved" ;;
+  *) printf 'OUTSIDE' ;;
+esac
+"#;
+    let args = vec![root.to_string(), target.to_string()];
+    let out = wsl::run_bash_script(distro, script, &args)?;
+    match out.stdout.trim() {
+        "BAD_ROOT" => Err("Project root does not exist".into()),
+        "NO_PARENT" => Err("parent folder does not exist".into()),
+        "BAD_PARENT" => Err("Cannot resolve parent folder".into()),
+        "BAD_TARGET" => Err("Cannot resolve target file".into()),
+        "OUTSIDE" => Err("writing outside the active project is not allowed".into()),
+        other if other.starts_with('/') => Ok(other.to_string()),
+        other => Err(format!("cannot resolve write target: {other}")),
+    }
+}
+
 fn normalize_linux_path(path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
@@ -103,7 +134,8 @@ pub struct AppState {
     pub voice_live_stop: Mutex<Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>>,
     pub api_token: String,
     pub accounts_lock: Mutex<()>,
-    pub terminal_cancels: Mutex<HashMap<String, u32>>,
+    pub terminal_cancels: Mutex<HashMap<String, (u32, Arc<AtomicBool>, String)>>,
+    pub close_to_tray: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -121,6 +153,7 @@ impl AppState {
                 cfg.active_project = Some(home.clone());
             }
         }
+        let close_to_tray_initial = cfg.close_to_tray;
         let (tx, _) = broadcast::channel(4096);
         Arc::new(Self {
             config_path: path,
@@ -141,6 +174,7 @@ impl AppState {
             voice_live_stop: Mutex::new(None),
             accounts_lock: Mutex::new(()),
             terminal_cancels: Mutex::new(HashMap::new()),
+            close_to_tray: Arc::new(AtomicBool::new(close_to_tray_initial)),
             api_token: std::env::var("AGY_DESKTOP_TOKEN")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
@@ -534,6 +568,12 @@ impl AppState {
             let text = text_from_blocks(&blocks);
             let id = Uuid::new_v4().to_string();
             if immediate {
+                self.emit(json!({
+                    "type": "session/steering",
+                    "sessionId": session_id,
+                    "id": id,
+                    "text": text,
+                }));
                 {
                     let mut q = handle.queued.lock().await;
                     q.push_front(QueuedPrompt {
@@ -935,6 +975,8 @@ impl AppState {
         cfg.patch(&patch);
         config::save(&self.config_path, &cfg)?;
         let out = cfg.clone();
+        self.close_to_tray
+            .store(out.close_to_tray, Ordering::Relaxed);
         drop(cfg);
         *self.agy_path.lock().await = None;
         *self.agy_switch_path.lock().await = None;
@@ -1138,7 +1180,15 @@ impl AppState {
         if !normalized.starts_with(&prefix) {
             return Err("writing outside the active project is not allowed".into());
         }
-        let host = wsl::to_host_path(&self.distro, &normalized);
+        let distro = self.distro.clone();
+        let root_arg = root.clone();
+        let target_arg = normalized.clone();
+        let resolved = tokio::task::spawn_blocking(move || {
+            resolve_project_write_path(&distro, &root_arg, &target_arg)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let host = wsl::to_host_path(&self.distro, &resolved);
         let target = std::path::Path::new(&host);
         if let Some(parent) = target.parent() {
             if !parent.exists() {
@@ -1344,13 +1394,14 @@ impl AppState {
             .map(|(_, w)| w)
             .collect();
         self.sessions.lock().await.clear();
-        for ws in workspaces {
-            let client = ws.client.clone();
-            tokio::spawn(async move {
-                client.kill().await;
-            });
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        let kills = workspaces.into_iter().map(|ws| async move {
+            ws.client.kill().await;
+        });
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            futures_util::future::join_all(kills),
+        )
+        .await;
     }
 
     pub async fn open_url(&self, url: &str) -> Result<(), String> {
@@ -1556,6 +1607,29 @@ mod tests {
         let (name, desc) = parse_skill_frontmatter(text);
         assert_eq!(name.as_deref(), Some("my-skill"));
         assert_eq!(desc.as_deref(), Some("First line second line"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn write_path_resolution_blocks_symlink_escape() {
+        let base = std::env::temp_dir().join(format!("agy-write-test-{}", std::process::id()));
+        let proj = base.join("proj");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let outside_file = outside.join("target.txt");
+        std::fs::write(&outside_file, "x").unwrap();
+        let proj_s = proj.to_string_lossy().to_string();
+        let ok_target = proj.join("new.txt");
+        let resolved =
+            resolve_project_write_path("local", &proj_s, &ok_target.to_string_lossy()).unwrap();
+        assert!(resolved.ends_with("/proj/new.txt"));
+        let outside_target = outside.join("new.txt");
+        assert!(resolve_project_write_path("local", &proj_s, &outside_target.to_string_lossy()).is_err());
+        let link = proj.join("link.txt");
+        std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+        assert!(resolve_project_write_path("local", &proj_s, &link.to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

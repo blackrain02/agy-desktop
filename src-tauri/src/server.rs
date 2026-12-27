@@ -100,6 +100,63 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+fn query_token_allowed(path: &str) -> bool {
+    // Query-string tokens are only accepted for the WebSocket and raw file/image endpoints
+    // (iframes/images cannot send Authorization headers).
+    path == "/ws" || path == "/api/fs/raw"
+}
+
+fn token_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= usize::from(x ^ y);
+    }
+    diff == 0
+}
+
+fn auth_allowed(path: &str, header: Option<&str>, query: Option<&str>, expected: &str) -> bool {
+    let header_ok = header.map(|t| token_eq(t, expected)).unwrap_or(false);
+    let query_ok = query_token_allowed(path)
+        && query.map(|t| token_eq(t, expected)).unwrap_or(false);
+    header_ok || query_ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{auth_allowed, query_token_allowed, token_eq};
+
+    #[test]
+    fn token_comparison_is_exact() {
+        assert!(token_eq("secret", "secret"));
+        assert!(!token_eq("secret", "secreT"));
+        assert!(!token_eq("secret", "secret1"));
+        assert!(!token_eq("", "secret"));
+    }
+
+    #[test]
+    fn query_tokens_only_allowed_for_ws_and_raw() {
+        assert!(query_token_allowed("/ws"));
+        assert!(query_token_allowed("/api/fs/raw"));
+        assert!(!query_token_allowed("/api/config"));
+        assert!(!query_token_allowed("/api/fs/write"));
+    }
+
+    #[test]
+    fn header_and_query_auth_rules() {
+        assert!(auth_allowed("/api/config", Some("tok"), None, "tok"));
+        assert!(!auth_allowed("/api/config", None, Some("tok"), "tok"));
+        assert!(auth_allowed("/ws", None, Some("tok"), "tok"));
+        assert!(auth_allowed("/api/fs/raw", None, Some("tok"), "tok"));
+        assert!(!auth_allowed("/api/config", Some("bad"), None, "tok"));
+        assert!(auth_allowed("/ws", Some("tok"), Some("bad"), "tok"));
+        assert!(!auth_allowed("/ws", Some("bad"), Some("bad"), "tok"));
+    }
+}
+
 async fn auth_middleware(
     State(state): State<Arc<AppState>>,
     req: Request,
@@ -120,44 +177,20 @@ async fn auth_middleware(
             return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden origin"}))).into_response();
         }
     }
-    fn token_eq(a: &str, b: &str) -> bool {
-        let a = a.as_bytes();
-        let b = b.as_bytes();
-        let mut diff = a.len() ^ b.len();
-        for i in 0..a.len().max(b.len()) {
-            let x = a.get(i).copied().unwrap_or(0);
-            let y = b.get(i).copied().unwrap_or(0);
-            diff |= usize::from(x ^ y);
-        }
-        diff == 0
-    }
     let header_tok = req
         .headers()
         .get("authorization")
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .map(str::to_string);
-    // Query-string tokens are only accepted for the WebSocket and raw file/image endpoints
-    // (iframes/images cannot send Authorization headers).
-    let query_allowed = path == "/ws" || path == "/api/fs/raw";
-    let query_tok = if query_allowed {
+        .and_then(|s| s.strip_prefix("Bearer "));
+    let query_tok = if query_token_allowed(&path) {
         req.uri().query().and_then(|q| {
             q.split('&')
                 .find_map(|p| p.strip_prefix("token="))
-                .map(|v| v.to_string())
         })
     } else {
         None
     };
-    let token_ok = header_tok
-        .as_deref()
-        .map(|t| token_eq(t, &state.api_token))
-        .unwrap_or(false)
-        || query_tok
-            .as_deref()
-            .map(|t| token_eq(t, &state.api_token))
-            .unwrap_or(false);
-    if !token_ok {
+    if !auth_allowed(&path, header_tok, query_tok, &state.api_token) {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))).into_response();
     }
     next.run(req).await

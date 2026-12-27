@@ -2,6 +2,22 @@ use crate::state::AppState;
 use crate::wsl;
 use serde_json::{json, Value};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+fn sanitize_run_id(input: &str) -> String {
+    let safe: String = input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+        .take(64)
+        .collect();
+    if safe.trim_matches('.').is_empty() {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        safe
+    }
+}
 
 fn kill_pid(pid: u32) {
     #[cfg(windows)]
@@ -21,6 +37,25 @@ fn kill_pid(pid: u32) {
     }
 }
 
+pub async fn kill_wsl_process_group(distro: &str, run_id: &str) {
+    let script = r#"pid_dir="${TMPDIR:-/tmp}/agy-desktop-term"
+pidfile="$pid_dir/$1.pid"
+if [ -s "$pidfile" ]; then
+  pid=$(cat "$pidfile" 2>/dev/null)
+  if [ -n "$pid" ]; then
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  fi
+  rm -f "$pidfile"
+fi
+"#;
+    let args = vec![run_id.to_string()];
+    let distro = distro.to_string();
+    let _ = tokio::task::spawn_blocking(move || {
+        wsl::run_bash_script(&distro, script, &args)
+    })
+    .await;
+}
+
 impl AppState {
     pub async fn terminal_run(
         &self,
@@ -37,25 +72,32 @@ impl AppState {
         if command.is_empty() {
             return Err("command is required".into());
         }
-        let run_id = id
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let run_id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let safe_id = sanitize_run_id(&run_id);
         let distro = self.distro.clone();
         let secs = timeout_secs.unwrap_or(300).clamp(5, 3600).to_string();
-        let script = r#"cwd="$1"; cmd="$2"; limit="$3"
+        let script = r#"cwd="$1"; cmd="$2"; limit="$3"; run="$4"
 cd "$cwd" 2>/dev/null || exit 3
+pid_dir="${TMPDIR:-/tmp}/agy-desktop-term"
+mkdir -p "$pid_dir"
+pidfile="$pid_dir/$run.pid"
+echo $$ > "$pidfile"
+trap 'rm -f "$pidfile"' EXIT
 timeout --foreground "$limit" bash -lc "$cmd" 2>&1
 exit $?
 "#;
-        let args = vec![cwd, command, secs];
+        let args = vec![cwd, command, secs, safe_id.clone()];
         let mut cmd = wsl::bash_command(&distro, script, &args);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let child = cmd.spawn().map_err(|e| format!("failed to start command: {e}"))?;
         let pid = child.id();
-        self.terminal_cancels.lock().await.insert(run_id.clone(), pid);
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        self.terminal_cancels
+            .lock()
+            .await
+            .insert(run_id.clone(), (pid, cancel_flag.clone(), safe_id));
         let out = tokio::task::spawn_blocking(move || {
             let mut child = child;
             child.wait_with_output()
@@ -63,15 +105,8 @@ exit $?
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("terminal process error: {e}"))?;
-        // If cancel removed the entry, mark the run as cancelled.
-        let cancelled = {
-            let mut map = self.terminal_cancels.lock().await;
-            if map.remove(&run_id).is_none() {
-                true
-            } else {
-                false
-            }
-        };
+        let _ = self.terminal_cancels.lock().await.remove(&run_id);
+        let cancelled = cancel_flag.load(Ordering::SeqCst);
         let code = out.status.code().unwrap_or(-1);
         if code == 3 {
             return Err("Project folder does not exist".into());
@@ -96,7 +131,7 @@ exit $?
         Ok(json!({
             "code": code,
             "output": output,
-            "timedOut": code == 124,
+            "timedOut": code == 124 && !cancelled,
             "truncated": truncated,
             "cancelled": cancelled,
         }))
@@ -107,10 +142,54 @@ exit $?
         if id.is_empty() {
             return Err("id is required".into());
         }
-        let pid = self.terminal_cancels.lock().await.remove(id);
-        if let Some(pid) = pid {
+        let entry = self.terminal_cancels.lock().await.remove(id);
+        if let Some((pid, flag, safe_id)) = entry {
+            flag.store(true, Ordering::SeqCst);
             let _ = tokio::task::spawn_blocking(move || kill_pid(pid)).await;
+            kill_wsl_process_group(&self.distro, &safe_id).await;
+            Ok(json!({"ok": true, "cancelled": true}))
+        } else {
+            Ok(json!({"ok": true, "cancelled": false}))
         }
-        Ok(json!({"ok": true, "cancelled": pid.is_some()}))
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_run_ids() {
+        assert_eq!(sanitize_run_id("tab1:123"), "tab1123");
+        assert!(!sanitize_run_id("..").is_empty());
+        assert!(!sanitize_run_id("......").is_empty());
+    }
+
+    #[tokio::test]
+    async fn kill_pid_kills_process_group() {
+        let mut cmd = wsl::bash_command("local", "sleep 30", &[]);
+        cmd.stdin(Stdio::null());
+        let child = cmd.spawn().unwrap();
+        let pid = child.id();
+        kill_pid(pid);
+        let status = tokio::task::spawn_blocking(move || {
+            let mut child = child;
+            let start = std::time::Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(s)) => return Some(s),
+                    Ok(None) => {
+                        if start.elapsed() > Duration::from_secs(3) {
+                            return None;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(status.is_some());
     }
 }

@@ -160,12 +160,17 @@ impl AppState {
         };
         // If the live token belongs to a different account (e.g. logged in externally via
         // `agy login` without saving it), do not overwrite the saved account's token.
-        if let (Some(live_id), Some(saved_id)) =
+        // Fail closed: only overwrite the saved token when both identities are known and match.
+        let (Some(live_id), Some(saved_id)) =
             (Self::token_identity(&live), Self::token_identity(&existing))
-        {
-            if live_id != saved_id {
-                return;
+        else {
+            if std::env::var("AGY_DESKTOP_DEBUG").is_ok() {
+                eprintln!("[accounts] skipping token write-back: cannot verify account identity");
             }
+            return;
+        };
+        if live_id != saved_id {
+            return;
         }
         if let Ok(text) = serde_json::to_string_pretty(&live) {
             let _ = wsl::write_secure_text(&self.distro, &dest, &text);
