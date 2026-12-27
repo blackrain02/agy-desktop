@@ -243,22 +243,46 @@ input {
   border-top: 1px solid var(--border);
   margin: 1em 0;
 }
+.md .md-table-wrap {
+  margin: 0.75em 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
 .md table {
   border-collapse: collapse;
-  margin: 0.7em 0;
-  display: block;
-  overflow-x: auto;
+  margin: 0;
+  display: table;
+  width: 100%;
   max-width: 100%;
+  table-layout: auto;
 }
 .md th,
 .md td {
   border: 1px solid var(--border);
-  padding: 0.35em 0.7em;
+  padding: 0.45em 0.65em;
   text-align: start;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+  min-width: 4.5em;
 }
 .md th {
   background: var(--panel2);
   font-weight: 600;
+}
+.md th :not(pre) > code,
+.md td :not(pre) > code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  max-width: 100%;
+}
+.md td a,
+.md th a {
+  overflow-wrap: anywhere;
 }
 .md :not(pre) > code {
   font-family: var(--font-mono);

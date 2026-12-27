@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.1 — 2026-12-27
+
+- Fixed markdown table rendering (especially RTL/Persian tables with inline code/URLs): tables are wrapped in a horizontal scroll container with proper table layout, cells keep a sensible minimum width (no more one-character-wide vertical columns), inline code/URLs wrap inside cells, and cell text wraps by words instead of breaking mid-word.
+
 ## v0.5.0 — 2026-12-27
 
 ### New & UX fixes

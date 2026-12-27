@@ -190,6 +190,15 @@ function applyBidiDirections(html: string): string {
       const dir = calcDirection(visibleText(el))
       if (dir) el.setAttribute('dir', dir)
     }
+    // Wrap tables in a scroll container so wide tables scroll horizontally without squeezing
+    // narrow columns into one-character-wide vertical text.
+    for (const table of Array.from(doc.body.querySelectorAll('table'))) {
+      if (table.parentElement?.classList.contains('md-table-wrap')) continue
+      const wrap = doc.createElement('div')
+      wrap.className = 'md-table-wrap'
+      table.parentNode?.insertBefore(wrap, table)
+      wrap.appendChild(table)
+    }
     return doc.body.innerHTML
   } catch {
     return html
