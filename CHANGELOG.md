@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.3 — 2026-12-27
+
+- Added a **Messages while the agent is busy** setting in Settings → General (matching agy CLI’s Queued Messages behavior): choose **After the current turn finishes (queue)** to keep the existing queue behavior, or **Send immediately (interrupt current turn)** so sending a message while the agent is running cancels the current turn and immediately sends the new prompt (no queue bubble). Config key: `queuedMessages` (`queue` | `send-immediately`).
+
 ## v0.4.2 — 2026-12-27
 
 - Queued prompts now appear in the chat as dashed “Queued” message bubbles instead of only a count chip; each queued message can be removed from the queue before it runs. Queue state (ids + text) is streamed to the UI and updated when the next prompt starts.

@@ -22,6 +22,7 @@ export interface Config {
   voiceMaxSeconds: number
   voiceInputDevice: string | null
   voicePushToTalk: boolean
+  queuedMessages: 'queue' | 'send-immediately'
 }
 
 export interface ModelInfo {

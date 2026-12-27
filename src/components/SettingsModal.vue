@@ -498,6 +498,17 @@ async function doLogout() {
                       <span class="mt-0.5 block text-[11px] leading-5 text-muted">{{ t('soundEnabledHint') }}</span>
                     </span>
                   </label>
+                  <div class="mb-5 max-w-lg">
+                    <label class="mb-1.5 block text-xs font-medium">{{ t('queuedMessagesModeLabel') }}</label>
+                    <select
+                      v-model="form.queuedMessages"
+                      class="w-full rounded-lg border border-border bg-panel2 px-3 py-2 text-xs outline-none focus:border-accent/50"
+                    >
+                      <option value="queue">{{ t('queueModeQueue') }}</option>
+                      <option value="send-immediately">{{ t('queueModeImmediate') }}</option>
+                    </select>
+                    <p class="mt-1.5 text-[11px] leading-5 text-muted">{{ t('queuedMessagesModeHint') }}</p>
+                  </div>
                   <div class="mb-5">
                     <label class="mb-1.5 block text-xs font-medium">{{ t('voiceLanguageLabel') }}</label>
                     <select
@@ -979,7 +990,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.4.2</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.4.3</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

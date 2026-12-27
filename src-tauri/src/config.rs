@@ -63,6 +63,12 @@ pub struct Config {
     pub voice_input_device: Option<String>,
     #[serde(default)]
     pub voice_push_to_talk: bool,
+    #[serde(default = "default_queued_messages")]
+    pub queued_messages: String,
+}
+
+fn default_queued_messages() -> String {
+    "queue".into()
 }
 
 fn default_voice_max_seconds() -> u32 {
@@ -121,6 +127,7 @@ impl Default for Config {
             voice_max_seconds: default_voice_max_seconds(),
             voice_input_device: None,
             voice_push_to_talk: false,
+            queued_messages: default_queued_messages(),
         }
     }
 }
@@ -211,6 +218,14 @@ impl Config {
         }
         if let Some(v) = patch.get("voicePushToTalk").and_then(Value::as_bool) {
             self.voice_push_to_talk = v;
+        }
+        if let Some(v) = patch.get("queuedMessages").and_then(Value::as_str) {
+            self.queued_messages = match v {
+                "send-immediately" | "sendImmediately" | "immediate" | "now" => {
+                    "send-immediately".into()
+                }
+                _ => "queue".into(),
+            };
         }
     }
 }

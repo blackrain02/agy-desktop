@@ -413,10 +413,32 @@ impl AppState {
             .get(session_id)
             .cloned()
             .ok_or_else(|| "session not found".to_string())?;
+        let immediate = self.config.lock().await.queued_messages == "send-immediately";
         let mut prompting = handle.prompting.lock().await;
         if *prompting {
             let text = text_from_blocks(&blocks);
             let id = Uuid::new_v4().to_string();
+            if immediate {
+                {
+                    let mut q = handle.queued.lock().await;
+                    q.push_front(QueuedPrompt {
+                        id: id.clone(),
+                        blocks,
+                        text,
+                    });
+                }
+                drop(prompting);
+                let _ = handle
+                    .client
+                    .notify("session/cancel", json!({"sessionId": session_id}))
+                    .await;
+                return Ok(json!({
+                    "ok": true,
+                    "queued": false,
+                    "interrupting": true,
+                    "id": id,
+                }));
+            }
             let (count, items) = {
                 let mut q = handle.queued.lock().await;
                 q.push_back(QueuedPrompt {
