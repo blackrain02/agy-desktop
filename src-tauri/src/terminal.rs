@@ -175,6 +175,18 @@ pub async fn run_terminal_pty_ws(
     } else {
         cwd.trim().to_string()
     };
+    let host_cwd = wsl::to_host_path(&state.distro, &cwd);
+    if !std::path::Path::new(&host_cwd).is_dir() {
+        let msg = format!("Project folder does not exist: {cwd}\r\n");
+        let (mut sender, _) = socket.split();
+        let _ = sender
+            .send(Message::Text(
+                format!("\r\n\x1b[31m{}\x1b[0m\r\n", msg.trim()).into(),
+            ))
+            .await;
+        let _ = sender.send(Message::Close(None)).await;
+        return;
+    }
     let pty_system = native_pty_system();
     let pair = match pty_system.openpty(PtySize {
         rows: rows.max(2),
@@ -275,11 +287,11 @@ pub async fn run_terminal_pty_ws(
                                     }
                                 }
                                 Some("resize") => {
-                                    let cols = v.get("cols").and_then(Value::as_u64).unwrap_or(120) as u16;
-                                    let rows = v.get("rows").and_then(Value::as_u64).unwrap_or(30) as u16;
+                                    let cols = (v.get("cols").and_then(Value::as_u64).unwrap_or(120) as u16).clamp(20, 400);
+                                    let rows = (v.get("rows").and_then(Value::as_u64).unwrap_or(30) as u16).clamp(2, 200);
                                     let _ = master.resize(PtySize {
-                                        rows: rows.max(2),
-                                        cols: cols.max(20),
+                                        rows,
+                                        cols,
                                         pixel_width: 0,
                                         pixel_height: 0,
                                     });

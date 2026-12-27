@@ -142,7 +142,11 @@ pub struct AppState {
     pub terminal_cancels: Mutex<HashMap<String, (u32, Arc<AtomicBool>, String)>>,
     pub close_to_tray: Arc<AtomicBool>,
     pub host_mcp_port: Mutex<Option<u16>>,
+    pub ide_mcp_relay: Mutex<Option<tokio::process::Child>>,
     pub host_context: Mutex<Value>,
+    pub host_context_file_host: PathBuf,
+    pub host_context_file_wsl: String,
+    pub workspace_snapshot: Mutex<Value>,
 }
 
 impl AppState {
@@ -161,6 +165,8 @@ impl AppState {
             }
         }
         let close_to_tray_initial = cfg.close_to_tray;
+        let (host_context_file_host, host_context_file_wsl) = crate::host_mcp::context_paths();
+        let _ = std::fs::write(&host_context_file_host, "{}");
         let (tx, _) = broadcast::channel(4096);
         Arc::new(Self {
             config_path: path,
@@ -183,7 +189,11 @@ impl AppState {
             terminal_cancels: Mutex::new(HashMap::new()),
             close_to_tray: Arc::new(AtomicBool::new(close_to_tray_initial)),
             host_mcp_port: Mutex::new(None),
+            ide_mcp_relay: Mutex::new(None),
             host_context: Mutex::new(json!({})),
+            host_context_file_host,
+            host_context_file_wsl,
+            workspace_snapshot: Mutex::new(json!({})),
             api_token: std::env::var("AGY_DESKTOP_TOKEN")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
@@ -224,7 +234,15 @@ impl AppState {
             .collect();
         let include_defaults = cfg.include_default_customizations;
         let ide_port = if cfg.ide_mcp_enabled {
-            self.ensure_host_mcp_port().await?
+            match self.ensure_host_mcp_port().await {
+                Ok(port) => port,
+                Err(e) => {
+                    if std::env::var("AGY_DESKTOP_DEBUG").is_ok() {
+                        eprintln!("[host-mcp] unavailable: {e}");
+                    }
+                    0
+                }
+            }
         } else {
             0
         };
@@ -1501,6 +1519,10 @@ impl AppState {
             futures_util::future::join_all(kills),
         )
         .await;
+        if let Some(mut relay) = self.ide_mcp_relay.lock().await.take() {
+            let _ = relay.kill().await;
+        }
+        let _ = std::fs::remove_file(&self.host_context_file_host);
     }
 
     pub async fn open_url(&self, url: &str) -> Result<(), String> {

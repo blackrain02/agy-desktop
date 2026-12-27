@@ -290,7 +290,7 @@ function planEntryIcon(status: string) {
         <Cpu class="h-3 w-3" />
         {{ turnStats.tokens }} {{ t('tokens') }}
       </span>
-      <span v-if="turnStats.rate" class="inline-flex items-center gap-1">
+      <span v-if="turnStats.rate" class="inline-flex items-center gap-1" :title="t('tokensPerSecondHint')">
         <Gauge class="h-3 w-3" />
         {{ t('tokensPerSecond', { rate: turnStats.rate }) }}
       </span>

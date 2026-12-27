@@ -64,6 +64,7 @@ const mcpTarget = ref('')
 const mcpArgs = ref('')
 const mcpEnv = ref('')
 const mcpHeaders = ref('')
+const remoteDeviceNumber = ref('')
 const pluginTarget = ref('')
 const manageOutput = ref('')
 const cliActionBusy = ref('')
@@ -80,7 +81,6 @@ const cliActions: { id: string; args: string[]; label: string }[] = [
   { id: 'rc-start', args: ['remote-control', 'start'], label: 'Remote start' },
   { id: 'rc-stop', args: ['remote-control', 'stop'], label: 'Remote stop' },
   { id: 'rc-pair', args: ['remote-control', 'pair'], label: 'Pair remote' },
-  { id: 'rc-unpair', args: ['remote-control', 'unpair'], label: 'Unpair remote' },
 ]
 const cmd = ref('usage')
 const cmdOut = ref('')
@@ -270,6 +270,37 @@ async function runCliSection(kind: string, args: string[]) {
   } finally {
     cliActionBusy.value = ''
   }
+}
+
+function hasCleanFilters(): boolean {
+  return (
+    !!convOlderThan.value.trim() ||
+    !!convMinSize.value.trim() ||
+    Number(convKeepRecent.value) > 0
+  )
+}
+
+function runCleanNow() {
+  if (!hasCleanFilters()) {
+    toast(t('convFilterRequired'), 'error')
+    return
+  }
+  if (!confirm(t('cleanConfirm'))) return
+  void runCliSection('clean-run', cleanConversationArgs(false))
+}
+
+function undoCompact() {
+  if (!confirm(t('undoCompactConfirm'))) return
+  void runCliSection('compact-undo', ['conversations', 'compact', '--undo'])
+}
+
+async function unpairRemote() {
+  const num = remoteDeviceNumber.value.trim()
+  if (!num) {
+    toast(t('remoteDeviceRequired'), 'error')
+    return
+  }
+  await runCliSection('rc-unpair', ['remote-control', 'unpair', num])
 }
 
 function cleanConversationArgs(dryRun: boolean): string[] {
@@ -1081,6 +1112,23 @@ async function doLogout() {
                         {{ act.label }}
                       </button>
                     </div>
+                    <div class="mb-2 flex gap-2">
+                      <input
+                        v-model="remoteDeviceNumber"
+                        placeholder="Device number (for unpair)"
+                        class="mono w-44 rounded-md border border-border bg-panel2 px-2 py-1.5 text-[11px] outline-none"
+                        dir="ltr"
+                      />
+                      <button
+                        type="button"
+                        :disabled="!!cliActionBusy"
+                        class="inline-flex items-center gap-1 rounded-md border border-danger/30 bg-danger-soft px-2 py-1 text-[10.5px] text-danger hover:bg-danger/20 disabled:opacity-40"
+                        @click="unpairRemote()"
+                      >
+                        <LoaderCircle v-if="cliActionBusy === 'rc-unpair'" class="spin h-3 w-3" />
+                        Unpair remote
+                      </button>
+                    </div>
                     <pre
                       v-if="cliActionOutput"
                       class="mono max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-code-bg p-2.5 text-[10.5px] leading-6 text-text/85"
@@ -1098,10 +1146,10 @@ async function doLogout() {
                     </div>
                     <div class="flex flex-wrap gap-1.5">
                       <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('clean-preview', cleanConversationArgs(true))">Preview clean</button>
-                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-danger/30 bg-danger-soft px-2 py-1 text-[10.5px] text-danger hover:bg-danger/20 disabled:opacity-40" @click="runCliSection('clean-run', cleanConversationArgs(false))">Clean now</button>
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-danger/30 bg-danger-soft px-2 py-1 text-[10.5px] text-danger hover:bg-danger/20 disabled:opacity-40" @click="runCleanNow()">Clean now</button>
                       <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-preview', ['conversations', 'compact', '--dry-run'])">Preview compact</button>
                       <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-run', ['conversations', 'compact', '-y'])">Compact now</button>
-                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="runCliSection('compact-undo', ['conversations', 'compact', '--undo'])">Undo compact</button>
+                      <button type="button" :disabled="!!cliActionBusy" class="rounded-md border border-border bg-panel px-2 py-1 text-[10.5px] text-muted hover:text-text disabled:opacity-40" @click="undoCompact()">Undo compact</button>
                     </div>
                   </div>
 
@@ -1180,7 +1228,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.6.0</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.6.1</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

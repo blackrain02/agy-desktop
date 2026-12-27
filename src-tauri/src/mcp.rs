@@ -121,6 +121,30 @@ impl AppState {
     }
 
     pub async fn mcp_list(&self, cwd: &str) -> Value {
+        let mut statuses: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        if let Ok(agy) = self.resolve_agy().await {
+            let distro = self.distro.clone();
+            let workdir = if cwd.trim().is_empty() {
+                self.home.clone()
+            } else {
+                cwd.to_string()
+            };
+            let args = vec!["mcp".to_string(), "list".to_string()];
+            if let Ok(Ok(out)) = tokio::task::spawn_blocking(move || {
+                wsl::run_agy_cli(&distro, &workdir, &agy, &args)
+            })
+            .await
+            {
+                if out.code == 0 {
+                    for line in out.stdout.lines().skip(1) {
+                        let parts: Vec<&str> = line.split_whitespace().collect();
+                        if parts.len() >= 3 {
+                            statuses.insert(parts[0].to_string(), parts[2].to_string());
+                        }
+                    }
+                }
+            }
+        }
         let mut servers: Vec<Value> = Vec::new();
         for (name, cfg, scope, source) in self.merged_mcp_servers(cwd) {
             let url = cfg.get("url").and_then(Value::as_str).unwrap_or("");
@@ -148,6 +172,11 @@ impl AppState {
             } else {
                 format!("{command} {}", args.join(" "))
             };
+            let status = statuses
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| "enabled".to_string());
+            let enabled = status == "enabled";
             servers.push(json!({
                 "name": name,
                 "scope": scope,
@@ -157,7 +186,8 @@ impl AppState {
                 "url": url,
                 "commandLine": command_line,
                 "sourceFile": source,
-                "enabled": true,
+                "enabled": enabled,
+                "status": status,
             }));
         }
         servers.sort_by(|a, b| {

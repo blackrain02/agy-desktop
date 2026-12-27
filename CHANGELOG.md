@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.1 — 2026-12-27
+
+- **IDE MCP hardening & WSL2 NAT fix**: disabled `ideMcpEnabled` by default; replaced the Windows-loopback TCP server with a WSL-local MCP server reading a redacted context bridge file (works under WSL2 NAT, no Windows TCP listener/auth token needed); sensitive file content (`.env*`, keys, credentials) is not pushed, and terminal/workspace tool output redacts sensitive lines. Requires `python3` + `nc` in WSL; startup failures fall back cleanly without breaking sessions.
+- **Conversation maintenance safety**: `Clean now` requires at least one filter and a confirmation dialog; `Undo compact` asks for confirmation; added toast/i18n messages.
+- **Remote control unpair**: added device-number input and passes it to `remote-control unpair <number>`.
+- **PTY terminal**: resize messages clamp cols/rows to the same bounds as the initial handshake; missing project folders now show a clear error message over the WebSocket instead of only `[disconnected]`.
+- **MCP status accuracy**: `mcp_list`/workspace context now merges real enabled/disabled status from `agy mcp list`; Workspace drawer shows active/inactive accurately and IDE MCP on/off with its port.
+- **tokens/sec clarification**: tooltip documents that the value is turn-average uncached throughput (input+output over wall time including tool calls).
+- Cancelling the unsaved-changes prompt when opening a file from another panel no longer leaves the Files drawer open; active-file sharing redacts sensitive filenames.
+
 ## v0.6.0 — 2026-12-27
 
 ### agy ACP & CLI integrations

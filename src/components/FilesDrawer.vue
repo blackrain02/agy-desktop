@@ -132,6 +132,35 @@ function confirmDiscard(): boolean {
   return !dirty.value || confirm(t('unsavedChangesConfirm'))
 }
 
+function isSensitiveFile(path: string): boolean {
+  const name = (path.split('/').pop() || '').toLowerCase()
+  return (
+    name === '.env' ||
+    name.startsWith('.env.') ||
+    ['.pem', '.key', '.p12', '.pfx', '.crt'].some((ext) => name.endsWith(ext)) ||
+    name.startsWith('id_rsa') ||
+    name.startsWith('id_ed25519') ||
+    name.includes('secret') ||
+    name.includes('credential')
+  )
+}
+
+function pushActiveFileContext() {
+  if (selectedPath.value && fileData.value) {
+    const sensitive = isSensitiveFile(selectedPath.value)
+    updateHostContext({
+      activeFile: {
+        path: selectedPath.value,
+        content: sensitive ? null : isText.value ? editingText.value : null,
+        mime: fileData.value.mime || '',
+        redacted: sensitive,
+      },
+    })
+  } else {
+    updateHostContext({ activeFile: null })
+  }
+}
+
 function backToList() {
   if (!confirmDiscard()) return
   selectedPath.value = null
@@ -222,7 +251,7 @@ function onKeydown(e: KeyboardEvent) {
 watch(filesOpenFileRequest, async (req) => {
   if (!req) return
   filesOpenFileRequest.value = null
-  if (dirty.value && !confirm(t('unsavedChangesConfirm'))) return
+  if (dirty.value && filesHasUnsaved.value && !confirm(t('unsavedChangesConfirm'))) return
   filesOpen.value = true
   await nextTick()
   await loadDir(rootPath.value)
@@ -230,28 +259,13 @@ watch(filesOpenFileRequest, async (req) => {
 })
 
 watch([selectedPath, editingText, fileData], () => {
-  if (selectedPath.value && fileData.value) {
-    updateHostContext({
-      activeFile: {
-        path: selectedPath.value,
-        content: isText.value ? editingText.value : null,
-        mime: fileData.value.mime || '',
-      },
-    })
-  } else {
-    updateHostContext({ activeFile: null })
-  }
+  pushActiveFileContext()
 })
 
 watch(filesOpen, (open) => {
   if (!open) filesHasUnsaved.value = false
-  updateHostContext(open && selectedPath.value && fileData.value ? {
-    activeFile: {
-      path: selectedPath.value,
-      content: isText.value ? editingText.value : null,
-      mime: fileData.value.mime || '',
-    },
-  } : { activeFile: null })
+  if (open && selectedPath.value && fileData.value) pushActiveFileContext()
+  else updateHostContext({ activeFile: null })
   if (open) {
     if (!currentPath.value || !currentPath.value.startsWith(rootPath.value)) {
       backToList()

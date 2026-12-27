@@ -1,77 +1,252 @@
 use crate::state::AppState;
 use crate::wsl;
 use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
-const PROTOCOL_VERSION: &str = "2024-11-05";
+const SERVER_SCRIPT: &str = r#"
+import socket, sys, threading, json
+ctx_path = sys.argv[1]
+TOOLS = [
+    {"name": "get_active_file", "description": "Get the path and current content of the file open in the agy desktop Files editor (sensitive files are redacted).", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "get_diff_comments", "description": "Get the review comments added on project change diffs in agy desktop.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "get_terminal_output", "description": "Get the last output from the agy desktop terminal panel (sensitive lines are redacted).", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "get_workspace_context", "description": "Get the active project path, git changes, MCP servers, skills and current host UI context.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+]
+def load_ctx():
+    try:
+        with open(ctx_path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+def text_result(text):
+    return {"content": [{"type": "text", "text": text}], "isError": False}
+def handle(msg):
+    method = msg.get('method')
+    mid = msg.get('id')
+    if method == 'notifications/initialized':
+        return None
+    if mid is None:
+        return None
+    if method == 'initialize':
+        proto = (msg.get('params') or {}).get('protocolVersion') or '2024-11-05'
+        return {"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": proto, "capabilities": {"tools": {}}, "serverInfo": {"name": "agy-desktop-host", "version": "0.6.0"}}}
+    if method == 'ping':
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
+    if method == 'tools/list':
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
+    if method == 'tools/call':
+        name = (msg.get('params') or {}).get('name') or ''
+        ctx = load_ctx()
+        hc = ctx.get('hostContext') or {}
+        if name == 'get_active_file':
+            v = hc.get('activeFile')
+            text = json.dumps(v, ensure_ascii=False, indent=2) if v else 'No file is currently open in the agy desktop editor.'
+        elif name == 'get_diff_comments':
+            v = hc.get('diffComments')
+            text = json.dumps(v, ensure_ascii=False, indent=2) if v else 'No diff review comments.'
+        elif name == 'get_terminal_output':
+            v = hc.get('terminalOutput')
+            text = json.dumps(v, ensure_ascii=False, indent=2) if v else 'No terminal command output.'
+        elif name == 'get_workspace_context':
+            text = json.dumps(ctx, ensure_ascii=False, indent=2)
+        else:
+            text = 'Unknown tool: ' + name
+        return {"jsonrpc": "2.0", "id": mid, "result": text_result(text)}
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found: " + str(method)}}
+def pipe_conn(conn):
+    buf = b''
+    try:
+        while True:
+            data = conn.recv(8192)
+            if not data:
+                break
+            buf += data
+            while b'\n' in buf:
+                line, buf = buf.split(b'\n', 1)
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line.decode('utf-8'))
+                except Exception:
+                    continue
+                resp = handle(msg)
+                if resp is not None:
+                    conn.sendall((json.dumps(resp, ensure_ascii=False) + '\n').encode('utf-8'))
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(('127.0.0.1', 0))
+srv.listen(8)
+print(srv.getsockname()[1], flush=True)
+while True:
+    try:
+        conn, _ = srv.accept()
+    except Exception:
+        break
+    threading.Thread(target=pipe_conn, args=(conn,), daemon=True).start()
+"#;
 
-fn tool_defs() -> Value {
-    json!([
-        {
-            "name": "get_active_file",
-            "description": "Get the path and current content of the file open in the agy desktop Files editor.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
-        },
-        {
-            "name": "get_diff_comments",
-            "description": "Get the review comments added on project change diffs in agy desktop.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
-        },
-        {
-            "name": "get_terminal_output",
-            "description": "Get the last command and output from the agy desktop terminal panel.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
-        },
-        {
-            "name": "get_workspace_context",
-            "description": "Get the active project path, git changes, MCP servers, skills and current host UI context.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+fn redact_secrets(text: &str) -> String {
+    let needles = [
+        "password", "passwd", "secret", "token", "api_key", "apikey", "authorization",
+        "private key", "bearer ",
+    ];
+    text.lines()
+        .map(|line| {
+            let lower = line.to_lowercase();
+            if needles.iter().any(|n| lower.contains(n)) {
+                "[redacted sensitive line]".to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn windows_to_wsl_path(host_path: &std::path::Path) -> String {
+    let raw = host_path.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        let normalized = raw.replace('\\', "/");
+        let bytes = normalized.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b':' {
+            let drive = (bytes[0] as char).to_ascii_lowercase();
+            return format!("/mnt/{drive}{}", &normalized[2..]);
         }
-    ])
+        normalized
+    }
+    #[cfg(not(windows))]
+    {
+        raw
+    }
 }
 
 impl AppState {
+    fn write_host_context_file(&self, ctx: &Value) {
+        let payload = json!({
+            "hostContext": ctx,
+            "workspace": self.workspace_snapshot.try_lock().ok().map(|g| g.clone()).unwrap_or(Value::Null),
+        });
+        if let Ok(text) = serde_json::to_string(&payload) {
+            let _ = std::fs::write(&self.host_context_file_host, text);
+        }
+    }
+
     pub async fn ensure_host_mcp_port(self: &Arc<Self>) -> Result<u16, String> {
+        {
+            let guard = self.host_mcp_port.lock().await;
+            if let Some(port) = *guard {
+                return Ok(port);
+            }
+        }
+        // Refresh the workspace snapshot before taking the port lock (workspace_context reads
+        // the port too, so calling it while holding the lock would deadlock).
+        let cfg = self.config.lock().await.clone();
+        let cwd = cfg.active_project.unwrap_or_else(|| self.home.clone());
+        let initial_ws = self.workspace_context(&cwd).await;
         let mut guard = self.host_mcp_port.lock().await;
         if let Some(port) = *guard {
             return Ok(port);
         }
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|e| format!("host MCP bind failed: {e}"))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| e.to_string())?
-            .port();
-        let state = self.clone();
-        tokio::spawn(async move {
-            loop {
-                match listener.accept().await {
-                    Ok((stream, _)) => {
-                        let st = state.clone();
-                        tokio::spawn(async move {
-                            handle_conn(st, stream).await;
-                        });
-                    }
-                    Err(_) => break,
-                }
+        *self.workspace_snapshot.lock().await = initial_ws;
+        self.write_host_context_file(&self.host_context.lock().await.clone());
+
+        let ctx_wsl = self.host_context_file_wsl.clone();
+        let mut cmd = {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let mut c = tokio::process::Command::new("wsl.exe");
+                c.args([
+                    "-d",
+                    &self.distro,
+                    "-e",
+                    "python3",
+                    "-u",
+                    "-c",
+                    SERVER_SCRIPT,
+                    &ctx_wsl,
+                ]);
+                c.creation_flags(0x08000000);
+                c
             }
-        });
+            #[cfg(not(windows))]
+            {
+                let _ = &self.distro;
+                let mut c = tokio::process::Command::new("python3");
+                c.args(["-u", "-c", SERVER_SCRIPT, &ctx_wsl]);
+                c
+            }
+        };
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to start host MCP server: {e}"))?;
+        let stdout = child.stdout.take().ok_or("host MCP server has no stdout")?;
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let read = tokio::time::timeout(Duration::from_secs(6), reader.read_line(&mut line))
+            .await
+            .map_err(|_| "host MCP server startup timed out".to_string())?;
+        if read.is_err() {
+            let _ = child.kill().await;
+            return Err("host MCP server failed to start".into());
+        }
+        let port: u16 = match line.trim().parse() {
+            Ok(p) => p,
+            Err(_) => {
+                let _ = child.kill().await;
+                return Err(format!("host MCP server returned invalid port: {}", line.trim()));
+            }
+        };
+        *self.ide_mcp_relay.lock().await = Some(child);
         *guard = Some(port);
         Ok(port)
     }
 
-    pub async fn update_host_context(&self, patch: Value) {
-        let mut guard = self.host_context.lock().await;
-        if let (Some(dst), Some(src)) = (guard.as_object_mut(), patch.as_object()) {
-            for (k, v) in src {
-                dst.insert(k.clone(), v.clone());
+    pub async fn update_host_context(self: &Arc<Self>, patch: Value) {
+        let merged = {
+            let mut guard = self.host_context.lock().await;
+            if let (Some(dst), Some(src)) = (guard.as_object_mut(), patch.as_object()) {
+                for (k, v) in src {
+                    dst.insert(k.clone(), v.clone());
+                }
+            } else if patch.is_object() {
+                *guard = patch;
             }
-        } else if patch.is_object() {
-            *guard = patch;
+            guard.clone()
+        };
+        // Redact sensitive terminal lines before writing the local context bridge file.
+        if let Some(obj) = merged.get("terminalOutput").and_then(Value::as_object) {
+            if obj.get("output").and_then(Value::as_str).is_some() {
+                if let Ok(mut guard) = self.host_context.try_lock() {
+                    if let Some(term) = guard.get_mut("terminalOutput") {
+                        if let Some(text) = term.get("output").and_then(Value::as_str).map(str::to_string) {
+                            if let Some(tobj) = term.as_object_mut() {
+                                tobj.insert("output".into(), json!(redact_secrets(&text)));
+                            }
+                        }
+                    }
+                }
+            }
         }
+        let final_ctx = self.host_context.lock().await.clone();
+        self.write_host_context_file(&final_ctx);
     }
 
     pub async fn workspace_context(self: &Arc<Self>, cwd: &str) -> Value {
@@ -106,7 +281,7 @@ impl AppState {
             .await
             .unwrap_or_else(|_| json!({"isRepo": false, "staged": [], "unstaged": [], "untracked": [], "total": 0}));
         let cfg = self.config.lock().await.clone();
-        json!({
+        let value = json!({
             "cwd": cwd,
             "files": files,
             "skills": skills,
@@ -118,124 +293,38 @@ impl AppState {
             "includeDefaultCustomizations": cfg.include_default_customizations,
             "ideMcpEnabled": cfg.ide_mcp_enabled,
             "ideMcpPort": *self.host_mcp_port.lock().await,
-        })
+        });
+        *self.workspace_snapshot.lock().await = value.clone();
+        self.write_host_context_file(&self.host_context.lock().await.clone());
+        value
     }
 }
 
-async fn call_tool(state: &Arc<AppState>, name: &str) -> String {
-    match name {
-        "get_active_file" => {
-            let ctx = state.host_context.lock().await.clone();
-            match ctx.get("activeFile") {
-                Some(v) if !v.is_null() => serde_json::to_string_pretty(v).unwrap_or_default(),
-                _ => "No file is currently open in the agy desktop editor.".into(),
-            }
-        }
-        "get_diff_comments" => {
-            let ctx = state.host_context.lock().await.clone();
-            match ctx.get("diffComments") {
-                Some(v) if !v.is_null() => serde_json::to_string_pretty(v).unwrap_or_default(),
-                _ => "No diff review comments.".into(),
-            }
-        }
-        "get_terminal_output" => {
-            let ctx = state.host_context.lock().await.clone();
-            match ctx.get("terminalOutput") {
-                Some(v) if !v.is_null() => serde_json::to_string_pretty(v).unwrap_or_default(),
-                _ => "No terminal command output.".into(),
-            }
-        }
-        "get_workspace_context" => {
-            let cfg = state.config.lock().await.clone();
-            let cwd = cfg.active_project.clone().unwrap_or_else(|| state.home.clone());
-            let ws = state.workspace_context(&cwd).await;
-            let ctx = state.host_context.lock().await.clone();
-            serde_json::to_string_pretty(&json!({"workspace": ws, "hostContext": ctx})).unwrap_or_default()
-        }
-        other => format!("Unknown tool: {other}"),
+pub fn context_paths() -> (PathBuf, String) {
+    #[cfg(windows)]
+    {
+        let host = std::env::temp_dir().join(format!("agy-desktop-host-ctx-{}.json", std::process::id()));
+        let wsl = windows_to_wsl_path(&host);
+        (host, wsl)
     }
-}
-
-async fn handle_conn(state: Arc<AppState>, stream: TcpStream) {
-    let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let Some(method) = msg.get("method").and_then(Value::as_str) else {
-            continue;
-        };
-        let id = msg.get("id").cloned();
-        if method == "notifications/initialized" {
-            continue;
-        }
-        let response = match method {
-            "initialize" => {
-                let protocol = msg
-                    .pointer("/params/protocolVersion")
-                    .and_then(Value::as_str)
-                    .unwrap_or(PROTOCOL_VERSION);
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "protocolVersion": protocol,
-                        "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "agy-desktop-host", "version": env!("CARGO_PKG_VERSION")}
-                    }
-                })
-            }
-            "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
-            "tools/list" => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tool_defs()}}),
-            "tools/call" => {
-                let name = msg
-                    .pointer("/params/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let text = call_tool(&state, name).await;
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {"content": [{"type": "text", "text": text}], "isError": false}
-                })
-            }
-            _ => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {"code": -32601, "message": format!("Method not found: {method}")}
-            }),
-        };
-        if id.is_none() {
-            continue;
-        }
-        let mut line_out = serde_json::to_string(&response).unwrap_or_default();
-        line_out.push('\n');
-        if writer.write_all(line_out.as_bytes()).await.is_err() {
-            break;
-        }
-        let _ = writer.flush().await;
+    #[cfg(not(windows))]
+    {
+        let host = std::env::temp_dir().join(format!("agy-desktop-host-ctx-{}.json", std::process::id()));
+        let wsl = host.to_string_lossy().to_string();
+        (host, wsl)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::tool_defs;
+    use super::redact_secrets;
 
     #[test]
-    fn exposes_host_tools() {
-        let defs = tool_defs();
-        let names: Vec<&str> = defs
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|t| t.get("name").and_then(|v| v.as_str()))
-            .collect();
-        assert!(names.contains(&"get_active_file"));
-        assert!(names.contains(&"get_workspace_context"));
+    fn redacts_sensitive_lines() {
+        let out = redact_secrets("user=alice\npassword=hunter2\ntoken: abc\nsafe line");
+        assert!(out.contains("user=alice"));
+        assert!(out.contains("safe line"));
+        assert!(!out.contains("hunter2"));
+        assert!(!out.contains("abc"));
     }
 }

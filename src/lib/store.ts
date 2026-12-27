@@ -116,6 +116,8 @@ export function toggleWorkspacePanel() {
 }
 
 export function openFileInFilesDrawer(path: string) {
+  if (filesHasUnsaved.value && !confirm(t('unsavedChangesConfirm'))) return
+  filesHasUnsaved.value = false
   filesOpenFileRequest.value = path
   filesOpen.value = true
 }

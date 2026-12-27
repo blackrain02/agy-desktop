@@ -73,7 +73,7 @@ pub struct Config {
     pub extra_dirs: Vec<String>,
     #[serde(default = "default_true")]
     pub include_default_customizations: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub ide_mcp_enabled: bool,
 }
 
@@ -142,7 +142,7 @@ impl Default for Config {
             sandbox_enabled: false,
             extra_dirs: Vec::new(),
             include_default_customizations: true,
-            ide_mcp_enabled: true,
+            ide_mcp_enabled: false,
         }
     }
 }

@@ -185,8 +185,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 <span v-if="data.extraDirs?.length" class="rounded bg-panel2 px-1.5 py-0.5">
                   +{{ data.extraDirs.length }} extra dir(s)
                 </span>
-                <span class="rounded px-1.5 py-0.5" :class="data.ideMcpEnabled ? 'bg-accent-soft text-accent' : 'bg-panel2'">
-                  IDE MCP {{ data.ideMcpEnabled ? 'on' : 'off' }}
+                <span class="rounded px-1.5 py-0.5" :class="data.ideMcpEnabled && data.ideMcpPort ? 'bg-accent-soft text-accent' : 'bg-panel2'">
+                  IDE MCP {{ data.ideMcpEnabled && data.ideMcpPort ? `on :${data.ideMcpPort}` : 'off' }}
                 </span>
               </div>
             </div>
@@ -204,7 +204,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                   class="shrink-0 rounded px-1 py-0.5 text-[9.5px]"
                   :class="s.scope === 'project' ? 'bg-accent-soft text-accent' : 'bg-panel2 text-muted'"
                 >{{ s.scope === 'project' ? t('mcpProjectScope') : t('mcpGlobalScope') }}</span>
-                <span class="ms-auto shrink-0 rounded bg-success/10 px-1 py-0.5 text-[9.5px] text-success">active</span>
+                <span
+                  class="ms-auto shrink-0 rounded px-1 py-0.5 text-[9.5px]"
+                  :class="s.enabled === false ? 'bg-panel2 text-muted' : 'bg-success/10 text-success'"
+                >{{ s.enabled === false ? 'inactive' : 'active' }}</span>
               </div>
             </div>
 
