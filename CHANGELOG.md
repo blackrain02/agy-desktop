@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.2 — 2026-12-27
+
+- Queued prompts now appear in the chat as dashed “Queued” message bubbles instead of only a count chip; each queued message can be removed from the queue before it runs. Queue state (ids + text) is streamed to the UI and updated when the next prompt starts.
+
 ## v0.4.1 — 2026-12-27
 
 - Pressing **Escape** while a prompt is running now stops/cancels the agent turn (unless a modal or side drawer is open).

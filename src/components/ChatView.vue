@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowDown, FolderOpen } from 'lucide-vue-next'
+import { ArrowDown, FolderOpen, X } from 'lucide-vue-next'
 import logoUrl from '../assets/antigravity-logo.svg'
 import {
   activeProject,
   loadingSession,
+  queuedItems,
   quickSend,
+  removeQueuedMessage,
   running,
   snapshot,
 } from '../lib/store'
 import { t, formatTime } from '../lib/i18n'
+import { textDir } from '../lib/bidi'
 import MessageItem from './MessageItem.vue'
 
 const scroller = ref<HTMLElement | null>(null)
@@ -17,6 +20,10 @@ const atBottom = ref(true)
 
 const messages = computed(() => snapshot.value?.messages || [])
 const hasMessages = computed(() => messages.value.length > 0)
+const queuedMessages = computed(() => {
+  const id = snapshot.value?.sessionId
+  return id ? queuedItems.value[id] || [] : []
+})
 
 // Heavy sessions: only mount the latest page of messages at once.
 const PAGE_SIZE = 40
@@ -299,6 +306,30 @@ function openFolder() {
             </span>
           </div>
         </Transition>
+
+        <div
+          v-for="q in queuedMessages"
+          :key="q.id"
+          class="message-in mb-4 flex flex-col items-end gap-1.5"
+        >
+          <div
+            class="max-w-[88%] rounded-2xl rounded-ee-md border border-dashed border-accent/35 bg-panel2/45 px-4 py-3 text-[0.93rem] leading-8 text-text/85"
+            :dir="textDir(q.text || '')"
+          >
+            <div class="mb-1 flex items-center justify-end gap-1.5 text-[10px] font-medium text-accent">
+              <span>{{ t('queuedLabel') }}</span>
+              <button
+                type="button"
+                class="rounded p-0.5 text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                :title="t('removeQueued')"
+                @click="removeQueuedMessage(snapshot?.sessionId || '', q.id)"
+              >
+                <X class="h-3 w-3" />
+              </button>
+            </div>
+            <p style="white-space: pre-wrap">{{ q.text }}</p>
+          </div>
+        </div>
 
         <div class="mt-2 flex flex-wrap items-center gap-3 ps-1 text-[10.5px] text-muted">
           <span v-if="usageLine">{{ usageLine }}</span>

@@ -52,6 +52,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/sessions/{id}", get(get_session))
         .route("/api/sessions/{id}/prompt", post(prompt_session))
         .route("/api/sessions/{id}/cancel", post(cancel_session))
+        .route("/api/sessions/{id}/queue/remove", post(remove_queued))
         .route("/api/sessions/{id}/config", post(set_config))
         .route("/api/sessions/{id}/fork", post(fork_session))
         .route("/api/sessions/{id}/close", post(close_session))
@@ -256,6 +257,16 @@ async fn prompt_session(
         .unwrap_or_default();
     state.prompt(&id, blocks).await?;
     Ok(Json(json!({"ok": true})))
+}
+
+async fn remove_queued(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let item_id = body.get("id").and_then(Value::as_str).ok_or("id is required")?;
+    let out = state.remove_queued(&id, item_id).await?;
+    Ok(Json(out))
 }
 
 async fn cancel_session(

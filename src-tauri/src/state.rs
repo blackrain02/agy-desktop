@@ -20,12 +20,34 @@ pub struct Workspace {
     pub skip_perms: bool,
 }
 
+#[derive(Clone)]
+pub struct QueuedPrompt {
+    pub id: String,
+    pub blocks: Vec<Value>,
+    pub text: String,
+}
+
 pub struct SessionHandle {
     pub cwd: String,
     pub client: Arc<AcpClient>,
     pub snapshot: Mutex<SessionSnapshot>,
     pub prompting: Mutex<bool>,
-    pub queued: Mutex<VecDeque<Vec<Value>>>,
+    pub queued: Mutex<VecDeque<QueuedPrompt>>,
+}
+
+fn text_from_blocks(blocks: &[Value]) -> String {
+    blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn queued_items_json(q: &VecDeque<QueuedPrompt>) -> Vec<Value> {
+    q.iter()
+        .map(|item| json!({"id": item.id, "text": item.text}))
+        .collect()
 }
 
 pub struct PendingPermission {
@@ -393,14 +415,25 @@ impl AppState {
             .ok_or_else(|| "session not found".to_string())?;
         let mut prompting = handle.prompting.lock().await;
         if *prompting {
-            let count = {
+            let text = text_from_blocks(&blocks);
+            let id = Uuid::new_v4().to_string();
+            let (count, items) = {
                 let mut q = handle.queued.lock().await;
-                q.push_back(blocks);
-                q.len()
+                q.push_back(QueuedPrompt {
+                    id: id.clone(),
+                    blocks,
+                    text,
+                });
+                (q.len(), queued_items_json(&q))
             };
             drop(prompting);
-            self.emit(json!({"type": "session/queued", "sessionId": session_id, "count": count}));
-            return Ok(json!({"ok": true, "queued": true, "count": count}));
+            self.emit(json!({
+                "type": "session/queued",
+                "sessionId": session_id,
+                "count": count,
+                "items": items,
+            }));
+            return Ok(json!({"ok": true, "queued": true, "count": count, "id": id}));
         }
         *prompting = true;
         drop(prompting);
@@ -418,12 +451,7 @@ impl AppState {
         tokio::spawn(async move {
             let mut current = blocks;
             loop {
-                let text = current
-                    .iter()
-                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-                    .filter_map(|b| b.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let text = text_from_blocks(&current);
                 let user_message = {
                     let mut snap = handle.snapshot.lock().await;
                     snap.running = true;
@@ -446,15 +474,15 @@ impl AppState {
                     )
                     .await;
 
-                let (next_blocks, queued_left) = {
+                let (next_prompt, queued_items) = {
                     let mut prompting = handle.prompting.lock().await;
                     let mut q = handle.queued.lock().await;
                     let next = q.pop_front();
-                    let left = q.len();
+                    let items = queued_items_json(&q);
                     if next.is_none() {
                         *prompting = false;
                     }
-                    (next, left)
+                    (next, items)
                 };
 
                 match result {
@@ -506,9 +534,14 @@ impl AppState {
                         }));
                     }
                 }
-                state.emit(json!({"type": "session/queued", "sessionId": sid, "count": queued_left}));
-                if let Some(next) = next_blocks {
-                    current = next;
+                state.emit(json!({
+                    "type": "session/queued",
+                    "sessionId": sid,
+                    "count": queued_items.len(),
+                    "items": queued_items,
+                }));
+                if let Some(next) = next_prompt {
+                    current = next.blocks;
                 } else {
                     break;
                 }
@@ -528,6 +561,22 @@ impl AppState {
             .client
             .notify("session/cancel", json!({"sessionId": session_id}))
             .await
+    }
+
+    pub async fn remove_queued(&self, session_id: &str, item_id: &str) -> Result<Value, String> {
+        let handle = self.get_handle(session_id).await?;
+        let (count, items) = {
+            let mut q = handle.queued.lock().await;
+            q.retain(|item| item.id != item_id);
+            (q.len(), queued_items_json(&q))
+        };
+        self.emit(json!({
+            "type": "session/queued",
+            "sessionId": session_id,
+            "count": count,
+            "items": items,
+        }));
+        Ok(json!({"ok": true, "count": count}))
     }
 
     pub async fn set_model(&self, session_id: &str, model: &str) -> Result<Value, String> {

@@ -44,6 +44,7 @@ export const accountsActionBusy = ref<string | null>(null)
 export const agyOnline = ref(true)
 export const agyError = ref<string | null>(null)
 export const queuedCounts = ref<Record<string, number>>({})
+export const queuedItems = ref<Record<string, { id: string; text: string }[]>>({})
 export const unreadSessions = ref<Record<string, boolean>>({})
 export const voiceLive = ref<{ level: number; text: string; language?: string | null; recording: boolean }>({
   level: 0,
@@ -214,11 +215,25 @@ export function clearRunningSessions() {
   runningSessions.value = {}
 }
 
-function setQueued(id: string, count: number) {
+function setQueued(id: string, count: number, items?: { id: string; text: string }[]) {
   const next = { ...queuedCounts.value }
   if (count > 0) next[id] = count
   else delete next[id]
   queuedCounts.value = next
+  if (items) {
+    const nextItems = { ...queuedItems.value }
+    if (items.length) nextItems[id] = items
+    else delete nextItems[id]
+    queuedItems.value = nextItems
+  }
+}
+
+export async function removeQueuedMessage(sessionId: string, itemId: string) {
+  try {
+    await api.post(`/api/sessions/${encodeURIComponent(sessionId)}/queue/remove`, { id: itemId })
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
+  }
 }
 
 export function clearUnread(id: string) {
@@ -742,7 +757,7 @@ export async function deleteSession(sessionId: string, cwd: string) {
     await patchConfig({ pinnedSessions: pins, sessionTitles: titles })
     if (snapshot.value?.sessionId === sessionId) startNewDraft()
     setSessionRunning(sessionId, false)
-    setQueued(sessionId, 0)
+    setQueued(sessionId, 0, [])
     clearUnread(sessionId)
     sessions.value = sessions.value.filter((s) => s.sessionId !== sessionId)
     await refreshSessions()
@@ -831,7 +846,13 @@ async function handleEvent(ev: any) {
       break
     }
     case 'session/queued':
-      if (ev.sessionId) setQueued(ev.sessionId, Number(ev.count || 0))
+      if (ev.sessionId) {
+        setQueued(
+          ev.sessionId,
+          Number(ev.count || 0),
+          Array.isArray(ev.items) ? ev.items : undefined,
+        )
+      }
       break
     case 'voice/live':
       voiceLive.value = {
