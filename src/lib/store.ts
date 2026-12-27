@@ -70,6 +70,7 @@ export const terminalOpen = ref(false)
 export const filesOpen = ref(false)
 export const composerInsert = ref<string | null>(null)
 export const filesHasUnsaved = ref(false)
+export const steeringSessions = ref<Record<string, string>>({})
 
 function confirmProjectSwitch(): boolean {
   return !filesHasUnsaved.value || confirm(t('unsavedChangesConfirm'))
@@ -982,6 +983,20 @@ async function handleEvent(ev: any) {
       }
       break
     }
+    case 'session/steering':
+      if (ev.sessionId) {
+        ensureSessionItem(ev.sessionId)
+        const text = String(ev.text || '')
+        steeringSessions.value = { ...steeringSessions.value, [ev.sessionId]: text }
+        setTimeout(() => {
+          if (steeringSessions.value[ev.sessionId] === text) {
+            const next = { ...steeringSessions.value }
+            delete next[ev.sessionId]
+            steeringSessions.value = next
+          }
+        }, 4000)
+      }
+      break
     case 'session/queued':
       if (ev.sessionId) {
         setQueued(
@@ -1005,6 +1020,12 @@ async function handleEvent(ev: any) {
       }
       if (ev.message?.text) {
         ensureSessionItem(ev.sessionId, String(ev.message.text).replace(/\s+/g, ' ').trim().slice(0, 80))
+        const steer = steeringSessions.value[ev.sessionId]
+        if (steer && steer === String(ev.message.text)) {
+          const next = { ...steeringSessions.value }
+          delete next[ev.sessionId]
+          steeringSessions.value = next
+        }
       }
       break
     }

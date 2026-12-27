@@ -10,6 +10,7 @@ import {
   removeQueuedMessage,
   running,
   snapshot,
+  steeringSessions,
 } from '../lib/store'
 import { t, formatTime } from '../lib/i18n'
 import { textDir } from '../lib/bidi'
@@ -100,7 +101,13 @@ const turnElapsedLabel = computed(() => {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 })
 
+const activeSteering = computed(() => {
+  const id = snapshot.value?.sessionId
+  return id ? steeringSessions.value[id] || '' : ''
+})
+
 const activityLabel = computed(() => {
+  if (activeSteering.value) return t('sendingImmediately')
   const tool = activeTool.value
   if (tool) {
     const name = tool.title || tool.name || 'tool'
@@ -110,6 +117,7 @@ const activityLabel = computed(() => {
 })
 
 const activityKey = computed(() => {
+  if (activeSteering.value) return `steering:${activeSteering.value.slice(0, 40)}`
   const tool = activeTool.value
   if (!tool) return 'working'
   return `tool:${tool.id || tool.toolCallId || tool.name || 'tool'}`

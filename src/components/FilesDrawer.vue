@@ -235,7 +235,9 @@ watch(
 watch(
   () => activeProject.value,
   () => {
-    if (dirty.value && !confirm(t('unsavedChangesConfirm'))) {
+    // If the store already confirmed the project switch, filesHasUnsaved is false and we must
+    // not ask a second time. Only prompt for switches initiated outside the store guard.
+    if (dirty.value && filesHasUnsaved.value && !confirm(t('unsavedChangesConfirm'))) {
       // Keep the unsaved buffer intact instead of discarding it on Cancel.
       return
     }

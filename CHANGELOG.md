@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.5 — 2026-12-27
+
+- Fixed terminal cancel kill order: signal the WSL-side process group (pidfile) before killing the host `wsl.exe`/taskkill tree.
+- Eliminated the duplicate unsaved-changes confirmation when switching projects: the Files drawer watcher now skips its own prompt when the store already confirmed the switch.
+- Handled the `session/steering` event in the UI: immediate-send mode now shows a transient “Sending message immediately to the agent…” activity state until the new message starts (and clears on `session/user_message`).
+- Fixed `resolve_project_write_path` when the project root is `/` (uses the `/` prefix instead of `//*`), with a regression test assertion.
+
 ## v0.5.4 — 2026-12-27
 
 - **Global session search**: searching in the sidebar now also queries sessions from all projects via a new `/api/sessions/search` endpoint (ACP `session/list` without a cwd filter) and shows them under “Other projects” with their folder path. Sessions from a different project (e.g. “CS 1.6” in a Counter-Strike folder) are no longer hidden just because they are outside the active project; clicking one adds/switches to its project and loads the session.

@@ -77,8 +77,9 @@ if [ -e "$candidate" ] || [ -L "$candidate" ]; then
 else
   resolved="$parent_real/$base"
 fi
+if [ "$root_real" = "/" ]; then prefix="/"; else prefix="$root_real/"; fi
 case "$resolved" in
-  "$root_real"/*) printf '%s' "$resolved" ;;
+  "$prefix"*) printf '%s' "$resolved" ;;
   *) printf 'OUTSIDE' ;;
 esac
 "#;
@@ -1680,6 +1681,8 @@ mod tests {
         let link = proj.join("link.txt");
         std::os::unix::fs::symlink(&outside_file, &link).unwrap();
         assert!(resolve_project_write_path("local", &proj_s, &link.to_string_lossy()).is_err());
+        let root_target = std::env::temp_dir().join(format!("agy-root-test-{}.txt", std::process::id()));
+        assert!(resolve_project_write_path("local", "/", &root_target.to_string_lossy()).is_ok());
         let _ = std::fs::remove_dir_all(&base);
     }
 

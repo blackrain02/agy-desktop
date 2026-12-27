@@ -145,8 +145,10 @@ exit $?
         let entry = self.terminal_cancels.lock().await.remove(id);
         if let Some((pid, flag, safe_id)) = entry {
             flag.store(true, Ordering::SeqCst);
-            let _ = tokio::task::spawn_blocking(move || kill_pid(pid)).await;
+            // Signal the WSL process group before killing wsl.exe/taskkill so the pidfile is
+            // read and Linux grandchildren are terminated first.
             kill_wsl_process_group(&self.distro, &safe_id).await;
+            let _ = tokio::task::spawn_blocking(move || kill_pid(pid)).await;
             Ok(json!({"ok": true, "cancelled": true}))
         } else {
             Ok(json!({"ok": true, "cancelled": false}))
