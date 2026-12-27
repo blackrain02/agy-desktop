@@ -68,38 +68,41 @@ fn parse_port(args: &[String], default: u16) -> u16 {
 
 #[cfg(windows)]
 fn start_backend_and_window(port: u16) -> Result<(), String> {
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    type BackendReady = (String, tokio::runtime::Handle, Arc<AppState>);
+    let (tx, rx) = std::sync::mpsc::channel::<Result<BackendReady, String>>();
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
             Ok(rt) => rt,
             Err(e) => {
-                let _ = tx.send(format!("ERR:{e}"));
+                let _ = tx.send(Err(e.to_string()));
                 return;
             }
         };
+        let handle = rt.handle().clone();
         rt.block_on(async move {
             let state = AppState::new();
             let token = state.api_token.clone();
-            let app = server::build_router(state);
+            let app = server::build_router(state.clone());
             let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
                 Ok(l) => l,
                 Err(e) => {
-                    let _ = tx.send(format!("ERR:{e}"));
+                    let _ = tx.send(Err(e.to_string()));
                     return;
                 }
             };
             let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
-            let _ = tx.send(format!("http://{addr}/?token={token}"));
+            let _ = tx.send(Ok((format!("http://{addr}/?token={token}"), handle, state)));
             if let Err(e) = axum::serve(listener, app).await {
                 eprintln!("server error: {e}");
             }
         });
     });
-    let url = rx.recv().map_err(|e| e.to_string())?;
-    if let Some(err) = url.strip_prefix("ERR:") {
-        return Err(err.to_string());
-    }
-    gui::run(url)
+    let (url, handle, shutdown_state) = rx.recv().map_err(|e| e.to_string())??;
+    gui::run(url, move || {
+        let _ = handle.block_on(async move {
+            shutdown_state.shutdown().await;
+        });
+    })
 }
 
 #[cfg(not(windows))]

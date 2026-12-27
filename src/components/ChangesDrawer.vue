@@ -37,6 +37,7 @@ interface DiffLine {
   text: string
   cls: string
   lineNo: number | null
+  side?: 'old' | 'new'
   header: boolean
 }
 
@@ -51,8 +52,8 @@ interface DiffEntry {
 const expanded = ref<string | null>(null)
 const diffState = ref<Record<string, DiffEntry>>({})
 const busy = ref<Record<string, boolean>>({})
-const activeComment = ref<{ path: string; line: number; text: string } | null>(null)
-const comments = ref<Record<string, { line: number; text: string }[]>>({})
+const activeComment = ref<{ path: string; line: number; side: 'old' | 'new'; text: string } | null>(null)
+const comments = ref<Record<string, { line: number; side: 'old' | 'new'; text: string }[]>>({})
 const commitMessage = ref('')
 const committing = ref(false)
 
@@ -138,12 +139,12 @@ function parseDiffLines(diff: string): DiffLine[] {
       continue
     }
     if (line.startsWith('+')) {
-      out.push({ text: line, cls: 'text-success bg-success/10', lineNo: newLine, header: false })
+      out.push({ text: line, cls: 'text-success bg-success/10', lineNo: newLine, side: 'new', header: false })
       newLine++
       continue
     }
     if (line.startsWith('-')) {
-      out.push({ text: line, cls: 'text-danger bg-danger/10', lineNo: oldLine, header: false })
+      out.push({ text: line, cls: 'text-danger bg-danger/10', lineNo: oldLine, side: 'old', header: false })
       oldLine++
       continue
     }
@@ -152,7 +153,7 @@ function parseDiffLines(diff: string): DiffLine[] {
       out.push({ text: line, cls: 'text-muted', lineNo: null, header: true })
       continue
     }
-    out.push({ text: line, cls: 'text-text/80', lineNo: newLine, header: false })
+    out.push({ text: line, cls: 'text-text/80', lineNo: newLine, side: 'new', header: false })
     oldLine++
     newLine++
   }
@@ -281,7 +282,7 @@ async function commit() {
 
 function startComment(item: ChangeItem, line: DiffLine) {
   if (line.header || line.lineNo == null) return
-  activeComment.value = { path: item.path, line: line.lineNo, text: '' }
+  activeComment.value = { path: item.path, line: line.lineNo, side: line.side || 'new', text: '' }
 }
 
 function addComment(path: string) {
@@ -290,7 +291,7 @@ function addComment(path: string) {
   const text = draft.text.trim()
   if (!text) return
   const list = comments.value[path] ? [...comments.value[path]] : []
-  list.push({ line: draft.line, text })
+  list.push({ line: draft.line, side: draft.side, text })
   comments.value = { ...comments.value, [path]: list }
   activeComment.value = null
 }
@@ -308,7 +309,7 @@ async function sendComments() {
   const lines: string[] = []
   for (const [path, list] of Object.entries(comments.value)) {
     for (const c of list) {
-      lines.push(`- ${path}:${c.line} — ${c.text}`)
+      lines.push(`- ${path} (${c.side === 'old' ? 'old' : 'new'} line ${c.line}) — ${c.text}`)
     }
   }
   if (!lines.length) return
@@ -554,7 +555,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                       v-for="(c, ci) in comments[item.path]"
                       :key="ci"
                       class="max-w-full truncate rounded bg-panel2 px-1.5 py-0.5 text-[10px] text-muted"
-                    >{{ c.line }}: {{ c.text }}</span>
+                    >{{ c.side === 'old' ? 'old ' : '' }}{{ c.line }}: {{ c.text }}</span>
                   </div>
 
                   <div
@@ -621,7 +622,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                           :key="ci"
                           class="mb-1.5 flex items-start gap-2 rounded-lg border border-border/60 bg-panel2/40 px-2.5 py-1.5 text-[11px]"
                         >
-                          <span class="mono shrink-0 text-accent">{{ c.line }}</span>
+                          <span class="mono shrink-0 text-accent">{{ c.side === 'old' ? 'old ' : '' }}{{ c.line }}</span>
                           <span class="min-w-0 flex-1 break-words leading-5">{{ c.text }}</span>
                           <button
                             type="button"

@@ -59,6 +59,8 @@ export interface Message {
   blocks: any[]
   parts: any[]
   createdAt: number
+  durationMs?: number
+  turnUsage?: any
 }
 
 export interface Snapshot {
@@ -87,7 +89,7 @@ export interface SessionItem {
   sessionId: string
   cwd: string
   title: string
-  updatedAt?: string
+  updatedAt?: string | number
 }
 
 export interface Permission {

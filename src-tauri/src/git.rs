@@ -109,6 +109,18 @@ pub(crate) fn parse_status_z(raw: &str) -> Value {
     out
 }
 
+fn validate_git_paths(paths: &[String]) -> Result<(), String> {
+    for p in paths {
+        if p.is_empty()
+            || p.starts_with('/')
+            || p.split('/').any(|c| c == ".." || c == "." || c.is_empty())
+        {
+            return Err(format!("invalid path: {p}"));
+        }
+    }
+    Ok(())
+}
+
 impl AppState {
     pub async fn git_status(&self, cwd: &str) -> Result<Value, String> {
         let cwd = cwd.trim().to_string();
@@ -207,6 +219,7 @@ fi
         if paths.is_empty() {
             return Err("no files selected".into());
         }
+        validate_git_paths(&paths)?;
         let distro = self.distro.clone();
         let cwd = cwd.trim().to_string();
         let script = r#"set -e
@@ -236,6 +249,7 @@ git add -- "$@"
         if paths.is_empty() {
             return Err("no files selected".into());
         }
+        validate_git_paths(&paths)?;
         let distro = self.distro.clone();
         let cwd = cwd.trim().to_string();
         let script = r#"set -e
@@ -274,6 +288,7 @@ fi
         if paths.is_empty() {
             return Err("no files selected".into());
         }
+        validate_git_paths(&paths)?;
         let distro = self.distro.clone();
         let cwd = cwd.trim().to_string();
         let script = r#"set -e
@@ -437,6 +452,15 @@ mod tests {
         );
         assert_eq!(out["untracked"], json!([{"path": "notes/new file.txt", "status": "?"}]));
         assert_eq!(out["total"], json!(8));
+    }
+
+    #[test]
+    fn rejects_unsafe_git_paths() {
+        assert!(super::validate_git_paths(&["src/app.js".into(), "README.md".into()]).is_ok());
+        assert!(super::validate_git_paths(&["../etc/passwd".into()]).is_err());
+        assert!(super::validate_git_paths(&["src/..".into()]).is_err());
+        assert!(super::validate_git_paths(&["/abs/path".into()]).is_err());
+        assert!(super::validate_git_paths(&["".into()]).is_err());
     }
 
     #[test]

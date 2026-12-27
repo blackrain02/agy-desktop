@@ -1,6 +1,6 @@
 use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -80,6 +80,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/git/commit", post(git_commit))
         .route("/api/worktrees", post(worktree_create))
         .route("/api/terminal/run", post(terminal_run))
+        .route("/api/terminal/cancel", post(terminal_cancel))
         .route("/api/fs/write", post(fs_write))
         .route("/api/skills", get(project_skills))
         .route("/api/open", post(open_path))
@@ -94,6 +95,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/accounts/logout", post(logout_account))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
         .with_state(state)
 }
@@ -118,18 +120,43 @@ async fn auth_middleware(
             return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden origin"}))).into_response();
         }
     }
+    fn token_eq(a: &str, b: &str) -> bool {
+        let a = a.as_bytes();
+        let b = b.as_bytes();
+        let mut diff = a.len() ^ b.len();
+        for i in 0..a.len().max(b.len()) {
+            let x = a.get(i).copied().unwrap_or(0);
+            let y = b.get(i).copied().unwrap_or(0);
+            diff |= usize::from(x ^ y);
+        }
+        diff == 0
+    }
     let header_tok = req
         .headers()
         .get("authorization")
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-    let query_tok = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find_map(|p| p.strip_prefix("token="))
-            .map(|v| v.to_string())
-    });
-    let token_ok = header_tok == Some(state.api_token.as_str())
-        || query_tok.as_deref() == Some(state.api_token.as_str());
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(str::to_string);
+    // Query-string tokens are only accepted for the WebSocket and raw file/image endpoints
+    // (iframes/images cannot send Authorization headers).
+    let query_allowed = path == "/ws" || path == "/api/fs/raw";
+    let query_tok = if query_allowed {
+        req.uri().query().and_then(|q| {
+            q.split('&')
+                .find_map(|p| p.strip_prefix("token="))
+                .map(|v| v.to_string())
+        })
+    } else {
+        None
+    };
+    let token_ok = header_tok
+        .as_deref()
+        .map(|t| token_eq(t, &state.api_token))
+        .unwrap_or(false)
+        || query_tok
+            .as_deref()
+            .map(|t| token_eq(t, &state.api_token))
+            .unwrap_or(false);
     if !token_ok {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))).into_response();
     }
@@ -360,7 +387,11 @@ async fn app_update_install(Json(body): Json<Value>) -> ApiResult {
         .get("assetUrl")
         .and_then(Value::as_str)
         .ok_or("assetUrl is required")?;
-    let out = crate::update::install_update(url).await?;
+    let checksums_url = body
+        .get("checksumsUrl")
+        .and_then(Value::as_str)
+        .ok_or("checksumsUrl is required")?;
+    let out = crate::update::install_update(url, checksums_url).await?;
     Ok(Json(out))
 }
 
@@ -505,8 +536,14 @@ async fn worktree_create(State(state): State<Arc<AppState>>, Json(body): Json<Va
 async fn terminal_run(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
     let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
     let command = body.get("command").and_then(Value::as_str).unwrap_or("");
+    let id = body.get("id").and_then(Value::as_str).map(str::to_string);
     let timeout_secs = body.get("timeoutSecs").and_then(Value::as_u64);
-    Ok(Json(state.terminal_run(cwd, command, timeout_secs).await?))
+    Ok(Json(state.terminal_run(id, cwd, command, timeout_secs).await?))
+}
+
+async fn terminal_cancel(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    Ok(Json(state.terminal_cancel(id).await?))
 }
 
 async fn fs_write(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {

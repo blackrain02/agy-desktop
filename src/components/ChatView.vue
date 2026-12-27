@@ -129,14 +129,22 @@ function onScroll() {
   atBottom.value = distance < 120
 }
 
-watch(
-  () => snapshot.value?.messages,
-  async () => {
-    await nextTick()
-    if (atBottom.value) scrollToBottom()
-  },
-  { deep: true },
-)
+// Shallow signature instead of a deep watcher over the whole messages array (tool outputs/diffs
+// can be huge). Tracks new messages, streaming text length and active part status/count.
+const scrollSignature = computed(() => {
+  const msgs = snapshot.value?.messages || []
+  const last = msgs[msgs.length - 1]
+  if (!last) return '0'
+  const parts = last.parts || []
+  const partSig = parts
+    .map((p: any) => `${p.type}:${(p.text || '').length}:${p.status || ''}:${p.content?.length || 0}`)
+    .join(',')
+  return `${msgs.length}|${parts.length}|${partSig}`
+})
+watch(scrollSignature, async () => {
+  await nextTick()
+  if (atBottom.value) scrollToBottom()
+})
 
 watch(
   () => snapshot.value?.sessionId,

@@ -15,6 +15,7 @@ interface TermTab {
   title: string
   lines: TermLine[]
   running: boolean
+  runId: string | null
   input: string
   history: string[]
   historyIdx: number
@@ -28,6 +29,7 @@ function makeTab(): TermTab {
     title: `bash ${id}`,
     lines: [],
     running: false,
+    runId: null,
     input: '',
     history: [],
     historyIdx: -1,
@@ -92,27 +94,41 @@ async function runCommand() {
   tab.historyIdx = -1
   tab.input = ''
   tab.running = true
+  tab.runId = `${tab.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`
   tab.lines.push({ kind: 'cmd', text: `$ ${cmd}` })
   scrollBottom()
   try {
     const res = await api.post<any>('/api/terminal/run', {
+      id: tab.runId,
       cwd: activeProject.value,
       command: cmd,
       timeoutSecs: 300,
     })
     const out = String(res?.output || '')
     if (out) tab.lines.push({ kind: res?.code === 0 ? 'out' : 'err', text: out.replace(/\n$/, '') })
-    if (res?.timedOut) tab.lines.push({ kind: 'meta', text: t('terminalTimeout') })
+    if (res?.cancelled) tab.lines.push({ kind: 'meta', text: t('terminalCancelled') })
+    else if (res?.timedOut) tab.lines.push({ kind: 'meta', text: t('terminalTimeout') })
     if (res?.truncated) tab.lines.push({ kind: 'meta', text: '… output truncated' })
-    if (typeof res?.code === 'number' && res.code !== 0) {
+    if (!res?.cancelled && typeof res?.code === 'number' && res.code !== 0) {
       tab.lines.push({ kind: 'meta', text: t('terminalExit', { code: res.code }) })
     }
   } catch (e: any) {
     tab.lines.push({ kind: 'err', text: e?.message || String(e) })
   } finally {
     tab.running = false
+    tab.runId = null
     scrollBottom()
     nextTick(() => inputEl.value?.focus())
+  }
+}
+
+async function cancelRun() {
+  const tab = active.value
+  if (!tab?.running || !tab.runId) return
+  try {
+    await api.post('/api/terminal/cancel', { id: tab.runId })
+  } catch (e: any) {
+    toast(e?.message || String(e), 'error')
   }
 }
 
@@ -268,6 +284,13 @@ watch(activeId, () => {
         <div v-if="active?.running" class="flex items-center gap-2 text-[11px] text-muted">
           <LoaderCircle class="spin h-3 w-3" />
           {{ t('terminalRunning') }}
+          <button
+            type="button"
+            class="rounded-md border border-danger/30 bg-danger-soft px-2 py-0.5 text-[10px] text-danger transition-colors hover:bg-danger/20"
+            @click="cancelRun()"
+          >
+            {{ t('terminalCancel') }}
+          </button>
         </div>
       </div>
 

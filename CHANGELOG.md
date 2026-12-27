@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.0 — 2026-12-27
+
+### New & UX fixes
+- **New sessions appear immediately in the sidebar** while running, without waiting for the refresh button: backend `session/list` merges loaded in-memory sessions and the frontend optimistically inserts/keeps the session item and preview title through refreshes.
+- **Per-response time & total tokens**: each completed assistant response now shows its elapsed duration and total tokens consumed (with input/output/cached breakdown in the tooltip); duration and usage are stored with the message for resumed sessions too.
+
+### Review fixes (security, reliability, UX)
+- HTML previews in the Files drawer now use `sandbox="allow-scripts"` without `allow-same-origin` so untrusted HTML cannot read the local API token; local WSL markdown image URLs now include the auth token so they no longer fail with 401.
+- Self-update hardening: release asset URLs restricted to the repository release prefix, `curl -f`, and downloaded executable verified against the release `SHA256SUMS` before replacement.
+- Replaced `cmd.exe /C start` with `ShellExecuteW` for opening URLs and the login terminal (proper argument quoting).
+- `/api/fs/write` is restricted to the active project directory; query-string auth is only accepted for `/ws` and `/api/fs/raw`; token comparison is constant-time; Axum body limit raised to 16 MB for attachments/file saves.
+- Stale sessions bound to a dead ACP process are evicted so reopening reloads them; workspace shutdown kills child processes on window close; orphan ACP updates are capped; ChatView no longer deep-watches the full message list.
+- Account manager: token identity check before writing back the active token on switch, refreshed token copy-back independent of wrapper exit code, atomic manifest/cache writes with a lock, and invalid label rejection.
+- Fixed send-immediately race (cancel is sent before releasing the prompt lock), joined the live voice thread before final transcription, added terminal command cancellation (process-group kill / taskkill tree + `timeout --foreground`), unsaved-changes confirmation and normal Tab behavior in the file editor, old/new line indication in diff comments, and git path traversal validation.
+- Added Rust tests for update checksums/URLs, quota JSON parsing, path normalization, and git path validation.
+
 ## v0.4.4 — 2026-12-27
 
 - Fixed **Refresh quota** showing “No quota data”: under Windows WSL the `agy -p /usage` wrapper could report a non-zero exit code even when the command returned complete valid JSON, causing the parser to discard the quota groups. Usage output is now parsed whenever valid JSON is present regardless of the wrapper exit code, the timeout was raised to 20s, and parsing errors/status responses are reported clearly. Added Rust tests for quota JSON parsing.

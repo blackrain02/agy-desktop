@@ -6,7 +6,7 @@ enum TrayEvent {
 }
 
 #[cfg(windows)]
-pub fn run(url: String) -> Result<(), String> {
+pub fn run(url: String, shutdown: impl FnOnce() + 'static) -> Result<(), String> {
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tao::window::WindowBuilder;
@@ -78,6 +78,7 @@ pub fn run(url: String) -> Result<(), String> {
         .build(&window)
         .map_err(|e| e.to_string())?;
 
+    let mut shutdown: Option<Box<dyn FnOnce()>> = Some(Box::new(shutdown));
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -85,6 +86,9 @@ pub fn run(url: String) -> Result<(), String> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                if let Some(f) = shutdown.take() {
+                    f();
+                }
                 *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(TrayEvent::Show) => {
@@ -93,6 +97,9 @@ pub fn run(url: String) -> Result<(), String> {
                 window.set_focus();
             }
             Event::UserEvent(TrayEvent::Quit) => {
+                if let Some(f) = shutdown.take() {
+                    f();
+                }
                 *control_flow = ControlFlow::Exit;
             }
             _ => {}
@@ -102,6 +109,6 @@ pub fn run(url: String) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-pub fn run(_url: String) -> Result<(), String> {
+pub fn run(_url: String, _shutdown: impl FnOnce() + 'static) -> Result<(), String> {
     Err("GUI window is only available on Windows".into())
 }

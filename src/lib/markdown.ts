@@ -1,3 +1,4 @@
+import { apiToken } from './api'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/common'
 import DOMPurify from 'dompurify'
@@ -107,7 +108,8 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
       if (base) path = `${base}/${path}`
     }
     if (path.startsWith('/')) {
-      token.attrSet('src', `/api/fs/raw?path=${encodeURIComponent(path)}`)
+      const tokenQuery = apiToken ? `&token=${encodeURIComponent(apiToken)}` : ''
+      token.attrSet('src', `/api/fs/raw?path=${encodeURIComponent(path)}${tokenQuery}`)
     }
   }
   if (defaultImageRule) return defaultImageRule(tokens, idx, options, env, self)

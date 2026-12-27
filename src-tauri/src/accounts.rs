@@ -41,7 +41,13 @@ impl AppState {
         if let Some(parent) = host.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(host, text).map_err(|e| format!("cannot write {linux_path}: {e}"))
+        // Write to a sibling temp file and rename so manifest/cache writes are atomic.
+        let tmp = host.with_extension("tmp-write");
+        if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &host).is_ok() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(&host, text).map_err(|e| format!("cannot write {linux_path}: {e}"))
     }
 
     fn read_manifest(&self) -> Value {
@@ -129,6 +135,14 @@ impl AppState {
 
     /// Persist a token refreshed by a running `agy` process (e.g. during normal
     /// usage) back into the saved account file of the currently active account.
+    fn token_identity(data: &Value) -> Option<String> {
+        data.get("id_token_email")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| AppState::email_from_token(data))
+    }
+
     fn sync_active_saved_token(&self, manifest: &Value) {
         let Some(active_key) = manifest
             .get("__active__")
@@ -141,6 +155,18 @@ impl AppState {
             return;
         };
         let dest = self.account_token_path(manifest, active_key);
+        let Some(existing) = self.read_linux_json(&dest) else {
+            return;
+        };
+        // If the live token belongs to a different account (e.g. logged in externally via
+        // `agy login` without saving it), do not overwrite the saved account's token.
+        if let (Some(live_id), Some(saved_id)) =
+            (Self::token_identity(&live), Self::token_identity(&existing))
+        {
+            if live_id != saved_id {
+                return;
+            }
+        }
         if let Ok(text) = serde_json::to_string_pretty(&live) {
             let _ = wsl::write_secure_text(&self.distro, &dest, &text);
         }
@@ -282,6 +308,7 @@ impl AppState {
     }
 
     pub async fn accounts_switch(self: &Arc<Self>, name: &str) -> Result<Value, String> {
+        let _guard = self.accounts_lock.lock().await;
         let mut manifest = self.read_manifest();
         let key = Self::resolve_account_key(&manifest, name)
             .ok_or_else(|| format!("Account '{name}' not found"))?;
@@ -295,6 +322,7 @@ impl AppState {
     }
 
     pub async fn accounts_save(self: &Arc<Self>, name: Option<String>) -> Result<Value, String> {
+        let _guard = self.accounts_lock.lock().await;
         let mut data = self
             .read_active_token()
             .ok_or("No active token found. Please login once using agy before saving.")?;
@@ -312,6 +340,9 @@ impl AppState {
             .chars()
             .map(|c| if c == '/' || c == '\\' || c == ':' { '_' } else { c })
             .collect();
+        if safe.trim().is_empty() || safe.trim_matches('.').is_empty() {
+            return Err("Invalid account label".into());
+        }
         let dest = format!("{}/{}.json", self.accounts_dir_linux(), safe);
         let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
         wsl::write_secure_text(&self.distro, &dest, &text)?;
@@ -339,6 +370,7 @@ impl AppState {
     }
 
     pub async fn accounts_delete(self: &Arc<Self>, name: &str) -> Result<Value, String> {
+        let _guard = self.accounts_lock.lock().await;
         let mut manifest = self.read_manifest();
         let key = Self::resolve_account_key(&manifest, name)
             .ok_or_else(|| format!("Account '{name}' not found"))?;
@@ -385,6 +417,7 @@ impl AppState {
     }
 
     pub async fn accounts_refresh(self: &Arc<Self>) -> Result<Value, String> {
+        let _guard = self.accounts_lock.lock().await;
         let manifest = self.read_manifest();
         let keys: Vec<String> = manifest
             .as_object()
@@ -445,6 +478,7 @@ impl AppState {
     }
 
     pub async fn accounts_logout(self: &Arc<Self>) -> Result<Value, String> {
+        let _guard = self.accounts_lock.lock().await;
         for p in self.token_paths_linux() {
             let _ = std::fs::remove_file(wsl::to_host_path(&self.distro, &p));
         }
@@ -546,7 +580,7 @@ HOME="$tmp" timeout 20 "$agy" -p /usage --output-format json
 status=$?
 set -e
 refreshed="$tmp/.gemini/antigravity-cli/antigravity-oauth-token"
-if [ "$status" -eq 0 ] && [ -s "$refreshed" ] && ! cmp -s "$refreshed" "$src"; then
+if [ -s "$refreshed" ] && ! cmp -s "$refreshed" "$src" && grep -q '"access_token"' "$refreshed" 2>/dev/null; then
   cp "$refreshed" "$src"
   chmod 600 "$src"
 fi

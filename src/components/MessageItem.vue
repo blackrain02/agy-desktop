@@ -10,11 +10,13 @@ import {
   FileText,
   ListTodo,
   Clock,
+  Cpu,
 } from 'lucide-vue-next'
 import type { Message } from '../lib/types'
 import { formatTime, t } from '../lib/i18n'
 import { config } from '../lib/store'
 import { textDir } from '../lib/bidi'
+import { formatDuration, formatTokens, usageTotal } from '../lib/context'
 import logoUrl from '../assets/antigravity-logo.svg'
 import MarkdownView from './MarkdownView.vue'
 import ToolCallCard from './ToolCallCard.vue'
@@ -91,6 +93,27 @@ function toggleThought(id: string) {
 }
 
 const normalize = computed(() => config.value?.normalizePersian ?? true)
+
+const turnStats = computed(() => {
+  if (isUser.value) return null
+  const msg = props.message as any
+  const usage = msg.turnUsage || null
+  const total = usageTotal(usage)
+  const duration = typeof msg.durationMs === 'number' ? formatDuration(msg.durationMs) : ''
+  if (!duration && total <= 0) return null
+  const breakdown = usage
+    ? t('turnUsage', {
+        input: formatTokens(Number(usage.inputTokens || 0)),
+        output: formatTokens(Number(usage.outputTokens || 0)),
+        cached: formatTokens(Number(usage.cachedReadTokens || 0)),
+      })
+    : ''
+  return {
+    duration,
+    tokens: total > 0 ? formatTokens(total) : '',
+    breakdown,
+  }
+})
 
 const userDir = computed(() => textDir(props.message.text || ''))
 
@@ -246,6 +269,23 @@ function planEntryIcon(status: string) {
           <span class="min-w-0 break-words">{{ seg.part.message }}</span>
         </div>
       </template>
+    </div>
+    <div
+      v-if="turnStats"
+      class="mt-3 flex flex-wrap items-center gap-3 ps-1 text-[10.5px] text-muted"
+    >
+      <span v-if="turnStats.duration" class="inline-flex items-center gap-1">
+        <Clock class="h-3 w-3" />
+        {{ turnStats.duration }}
+      </span>
+      <span
+        v-if="turnStats.tokens"
+        class="inline-flex items-center gap-1"
+        :title="turnStats.breakdown"
+      >
+        <Cpu class="h-3 w-3" />
+        {{ turnStats.tokens }} {{ t('tokens') }}
+      </span>
     </div>
   </div>
 </template>

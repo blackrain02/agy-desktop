@@ -15,6 +15,7 @@ import {
   Pencil,
   LoaderCircle,
   GitFork,
+  ChevronDown,
 } from 'lucide-vue-next'
 import {
   accountsOpen,

@@ -283,9 +283,16 @@ export async function checkAppUpdate(notifyNoUpdate = false) {
 export async function installAppUpdate() {
   const upd = appUpdate.value
   if (!upd?.assetUrl) return
+  if (!upd?.checksumsUrl) {
+    toast('Update checksums are unavailable for this release', 'error')
+    return
+  }
   appUpdating.value = true
   try {
-    await api.post('/api/app/update/install', { assetUrl: upd.assetUrl })
+    await api.post('/api/app/update/install', {
+      assetUrl: upd.assetUrl,
+      checksumsUrl: upd.checksumsUrl,
+    })
     toast(t('appUpdateRestarting'), 'info')
   } catch (e: any) {
     appUpdating.value = false
@@ -360,6 +367,65 @@ export async function refreshModels() {
   syncDraftFromConfig()
 }
 
+function snippetFromBlocks(blocks: any[]): string {
+  return (blocks || [])
+    .filter((b) => b?.type === 'text')
+    .map((b) => String(b.text || ''))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+}
+
+function snippetFromSnapshot(snap: any): string {
+  if (snap?.title?.trim()) return String(snap.title).trim()
+  const msgs = snap?.messages || []
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i]?.role === 'user') {
+      const txt = String(msgs[i].text || '').replace(/\s+/g, ' ').trim()
+      if (txt) return txt.slice(0, 80)
+    }
+  }
+  return ''
+}
+
+function ensureSessionItem(id: string, title?: string, cwd?: string) {
+  if (!id) return
+  const project = cwd || activeProject.value
+  if (!project) return
+  const clean = (title || '').trim()
+  const idx = sessions.value.findIndex((s) => s.sessionId === id)
+  if (idx < 0) {
+    sessions.value = [
+      {
+        sessionId: id,
+        cwd: project,
+        title: clean,
+        updatedAt: new Date().toISOString(),
+      },
+      ...sessions.value,
+    ]
+    return
+  }
+  if (clean && !(sessions.value[idx].title || '').trim()) {
+    const next = [...sessions.value]
+    next[idx] = { ...next[idx], title: clean }
+    sessions.value = next
+  }
+}
+
+function updateSessionItemTitle(id: string, title: string) {
+  const clean = (title || '').trim()
+  if (!id || !clean) return
+  ensureSessionItem(id)
+  const idx = sessions.value.findIndex((s) => s.sessionId === id)
+  if (idx < 0) return
+  if (sessions.value[idx].title === clean) return
+  const next = [...sessions.value]
+  next[idx] = { ...next[idx], title: clean }
+  sessions.value = next
+}
+
 export async function refreshSessions() {
   const cwd = activeProject.value
   if (!cwd) return
@@ -367,7 +433,34 @@ export async function refreshSessions() {
   sessionsLoading.value = true
   try {
     const res = await api.get(`/api/sessions?cwd=${encodeURIComponent(cwd)}`)
-    sessions.value = Array.isArray(res.sessions) ? res.sessions : []
+    const fetched: SessionItem[] = Array.isArray(res.sessions) ? res.sessions : []
+    const merged = fetched.slice()
+    const cur = snapshot.value
+    if (cur?.sessionId && (!cur.cwd || cur.cwd.replace(/\/+$/, '') === cwd.replace(/\/+$/, ''))) {
+      const preview = snippetFromSnapshot(cur)
+      const existing = merged.find((s) => s.sessionId === cur.sessionId)
+      if (existing) {
+        if (!(existing.title || '').trim() && preview) existing.title = preview
+      } else {
+        const prev = sessions.value.find((s) => s.sessionId === cur.sessionId)
+        merged.unshift({
+          sessionId: cur.sessionId,
+          cwd: cur.cwd || cwd,
+          title: preview || prev?.title || '',
+          updatedAt: cur.updatedAt || prev?.updatedAt || Date.now(),
+        })
+      }
+    }
+    for (const prev of sessions.value) {
+      if (
+        isSessionRunning(prev.sessionId) &&
+        prev.cwd?.replace(/\/+$/, '') === cwd.replace(/\/+$/, '') &&
+        !merged.some((s) => s.sessionId === prev.sessionId)
+      ) {
+        merged.unshift(prev)
+      }
+    }
+    sessions.value = merged
   } catch (e: any) {
     sessionsError.value = e?.message || String(e)
     sessions.value = []
@@ -397,6 +490,7 @@ export async function loadSession(sessionId: string) {
     snapshot.value = snap
     clearUnread(snap.sessionId)
     setSessionRunning(snap.sessionId, !!snap.running)
+    ensureSessionItem(snap.sessionId, snippetFromSnapshot(snap), snap.cwd || cwd)
     if (snap.commands?.length) cachedCommands.value = snap.commands
     if (snap.model) draftModel.value = snap.model
     if (snap.mode) draftMode.value = snap.mode
@@ -456,6 +550,7 @@ export async function ensureSession(): Promise<string> {
     })
     snapshot.value = snap
     clearUnread(snap.sessionId)
+    ensureSessionItem(snap.sessionId, snippetFromSnapshot(snap), snap.cwd || cwd)
     if (snap.models?.length) availableModels.value = snap.models
     if (snap.commands?.length) cachedCommands.value = snap.commands
     refreshSessions()
@@ -472,6 +567,7 @@ export async function sendPrompt(blocks: any[]) {
   let sid = ''
   try {
     sid = await ensureSession()
+    ensureSessionItem(sid, snippetFromBlocks(blocks))
     setSessionRunning(sid, true)
     if (snapshot.value && snapshot.value.sessionId === sid) {
       snapshot.value.running = true
@@ -822,6 +918,13 @@ async function handleEvent(ev: any) {
         if (ev.update?.sessionUpdate === 'usage_update') contextLoading.value = false
       }
       if (
+        ev.update?.sessionUpdate === 'session_info_update' &&
+        typeof ev.update.title === 'string' &&
+        ev.update.title.trim()
+      ) {
+        updateSessionItemTitle(ev.sessionId, ev.update.title)
+      }
+      if (
         ev.update?.sessionUpdate === 'available_commands_update' &&
         Array.isArray(ev.update.availableCommands) &&
         ev.update.availableCommands.length
@@ -866,9 +969,13 @@ async function handleEvent(ev: any) {
       if (snap && ev.sessionId === snap.sessionId && ev.message) {
         if (!snap.messages.some((m) => m.id === ev.message.id)) snap.messages.push(ev.message)
       }
+      if (ev.message?.text) {
+        ensureSessionItem(ev.sessionId, String(ev.message.text).replace(/\s+/g, ' ').trim().slice(0, 80))
+      }
       break
     }
     case 'session/running':
+      if (ev.running) ensureSessionItem(ev.sessionId)
       setSessionRunning(ev.sessionId, !!ev.running)
       if (snap && ev.sessionId === snap.sessionId) snap.running = !!ev.running
       break
@@ -879,6 +986,11 @@ async function handleEvent(ev: any) {
         snap.running = false
         snap.stopReason = ev.stopReason ?? null
         if (ev.error) addErrorPart(snap, ev.error)
+        const lastAssistant = [...snap.messages].reverse().find((m) => m.role === 'assistant')
+        if (lastAssistant) {
+          if (typeof ev.durationMs === 'number') lastAssistant.durationMs = ev.durationMs
+          if (ev.usage) lastAssistant.turnUsage = ev.usage
+        }
       }
       if (wasRunning && config.value?.soundEnabled !== false) {
         playDoneDing()

@@ -50,6 +50,34 @@ fn queued_items_json(q: &VecDeque<QueuedPrompt>) -> Vec<Value> {
         .collect()
 }
 
+fn first_user_text(snap: &SessionSnapshot) -> String {
+    for m in &snap.messages {
+        if m.get("role").and_then(Value::as_str) == Some("user") {
+            if let Some(t) = m.get("text").and_then(Value::as_str) {
+                let clean = t.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !clean.is_empty() {
+                    return clean.chars().take(80).collect();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn normalize_linux_path(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
 pub struct PendingPermission {
     pub session_id: String,
     pub rpc_id: Value,
@@ -72,8 +100,10 @@ pub struct AppState {
     pub status_cache: Mutex<Option<(Instant, Value)>>,
     pub voice_engine: Mutex<Option<Arc<voice::VoiceEngine>>>,
     pub voice_recorder: Mutex<Option<voice::Recorder>>,
-    pub voice_live_stop: Mutex<Option<Arc<AtomicBool>>>,
+    pub voice_live_stop: Mutex<Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>>,
     pub api_token: String,
+    pub accounts_lock: Mutex<()>,
+    pub terminal_cancels: Mutex<HashMap<String, u32>>,
 }
 
 impl AppState {
@@ -109,6 +139,8 @@ impl AppState {
             voice_engine: Mutex::new(None),
             voice_recorder: Mutex::new(None),
             voice_live_stop: Mutex::new(None),
+            accounts_lock: Mutex::new(()),
+            terminal_cancels: Mutex::new(HashMap::new()),
             api_token: std::env::var("AGY_DESKTOP_TOKEN")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
@@ -204,6 +236,45 @@ impl AppState {
                     }
                 }
             }
+            // Evict sessions bound to the dead ACP client so reopening them reloads from disk.
+            let dead: Vec<(String, Arc<SessionHandle>)> = {
+                let mut sessions = state.sessions.lock().await;
+                let ids: Vec<String> = sessions
+                    .iter()
+                    .filter(|(_, h)| Arc::ptr_eq(&h.client, &client_for_task))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let mut out = Vec::new();
+                for id in ids {
+                    if let Some(h) = sessions.remove(&id) {
+                        out.push((id, h));
+                    }
+                }
+                out
+            };
+            for (sid, handle) in dead {
+                let was_running = {
+                    let mut snap = handle.snapshot.lock().await;
+                    let was = snap.running;
+                    snap.running = false;
+                    if was {
+                        snap.error = Some("agy connection closed".into());
+                    }
+                    was
+                };
+                state
+                    .pending_permissions
+                    .lock()
+                    .await
+                    .retain(|_, p| p.session_id != sid);
+                if was_running {
+                    state.emit(json!({
+                        "type": "session/prompt_done",
+                        "sessionId": sid,
+                        "error": "agy connection closed",
+                    }));
+                }
+            }
             state.emit(json!({
                 "type": "agy/status",
                 "cwd": cwd_task,
@@ -255,7 +326,51 @@ impl AppState {
             .client
             .request("session/list", json!({"cwd": cwd}))
             .await?;
-        Ok(res.get("sessions").cloned().unwrap_or(json!([])))
+        let mut sessions = res
+            .get("sessions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        // agy's session/list can be stale while a freshly created session is still running.
+        // Merge loaded in-memory sessions for this project so the sidebar shows them immediately.
+        let handles: Vec<Arc<SessionHandle>> = self.sessions.lock().await.values().cloned().collect();
+        for handle in handles {
+            let snap = handle.snapshot.lock().await.clone();
+            if snap.cwd.trim_end_matches('/') != cwd.trim_end_matches('/') {
+                continue;
+            }
+            let sid = snap.session_id.clone();
+            let title = if !snap.title.trim().is_empty() {
+                snap.title.trim().to_string()
+            } else {
+                first_user_text(&snap)
+            };
+            if let Some(item) = sessions
+                .iter_mut()
+                .find(|s| s.get("sessionId").and_then(Value::as_str) == Some(sid.as_str()))
+            {
+                let existing_title = item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if existing_title.is_empty() && !title.is_empty() {
+                    item["title"] = json!(title);
+                }
+            } else {
+                sessions.insert(
+                    0,
+                    json!({
+                        "sessionId": sid,
+                        "cwd": snap.cwd,
+                        "title": title,
+                        "updatedAt": snap.updated_at,
+                    }),
+                );
+            }
+        }
+        Ok(json!(sessions))
     }
 
     pub async fn create_session(self: &Arc<Self>, cwd: &str, overrides: &Value) -> Result<SessionSnapshot, String> {
@@ -427,11 +542,13 @@ impl AppState {
                         text,
                     });
                 }
-                drop(prompting);
+                // Send cancel before releasing the prompting lock so the sequence task cannot
+                // start the new prompt in between and accidentally receive this cancel.
                 let _ = handle
                     .client
                     .notify("session/cancel", json!({"sessionId": session_id}))
                     .await;
+                drop(prompting);
                 return Ok(json!({
                     "ok": true,
                     "queued": false,
@@ -487,6 +604,7 @@ impl AppState {
                 state.emit(json!({"type": "session/user_message", "sessionId": sid, "message": user_message}));
                 state.emit(json!({"type": "session/running", "sessionId": sid, "running": true}));
 
+                let turn_started = Instant::now();
                 let result = handle
                     .client
                     .request_timeout(
@@ -495,6 +613,7 @@ impl AppState {
                         None,
                     )
                     .await;
+                let duration_ms = turn_started.elapsed().as_millis() as u64;
 
                 let (next_prompt, queued_items) = {
                     let mut prompting = handle.prompting.lock().await;
@@ -518,6 +637,14 @@ impl AppState {
                             let mut snap = handle.snapshot.lock().await;
                             snap.running = false;
                             snap.stop_reason = stop_reason.clone();
+                            if let Some(last) = snap.messages.last_mut() {
+                                if let Some(obj) = last.as_object_mut() {
+                                    obj.insert("durationMs".into(), json!(duration_ms));
+                                    if let Some(u) = &usage {
+                                        obj.insert("turnUsage".into(), u.clone());
+                                    }
+                                }
+                            }
                             if let Some(u) = &usage {
                                 if let Some(map) = u.as_object() {
                                     let used = snap
@@ -541,6 +668,7 @@ impl AppState {
                             "sessionId": sid,
                             "stopReason": stop_reason,
                             "usage": usage,
+                            "durationMs": duration_ms,
                         }));
                     }
                     Err(e) => {
@@ -548,11 +676,17 @@ impl AppState {
                             let mut snap = handle.snapshot.lock().await;
                             snap.running = false;
                             snap.add_error(&e);
+                            if let Some(last) = snap.messages.last_mut() {
+                                if let Some(obj) = last.as_object_mut() {
+                                    obj.insert("durationMs".into(), json!(duration_ms));
+                                }
+                            }
                         }
                         state.emit(json!({
                             "type": "session/prompt_done",
                             "sessionId": sid,
                             "error": e,
+                            "durationMs": duration_ms,
                         }));
                     }
                 }
@@ -987,7 +1121,24 @@ impl AppState {
         if content.len() > 4 * 1024 * 1024 {
             return Err("file is too large to save (max 4 MB)".into());
         }
-        let host = wsl::to_host_path(&self.distro, linux_path);
+        let root = {
+            let cfg = self.config.lock().await;
+            cfg.active_project
+                .clone()
+                .or_else(|| cfg.projects.first().cloned())
+                .ok_or("No active project selected")?
+        };
+        let normalized = normalize_linux_path(linux_path);
+        let root_norm = normalize_linux_path(root.trim_end_matches('/'));
+        let prefix = if root_norm == "/" {
+            "/".to_string()
+        } else {
+            format!("{root_norm}/")
+        };
+        if !normalized.starts_with(&prefix) {
+            return Err("writing outside the active project is not allowed".into());
+        }
+        let host = wsl::to_host_path(&self.distro, &normalized);
         let target = std::path::Path::new(&host);
         if let Some(parent) = target.parent() {
             if !parent.exists() {
@@ -1100,36 +1251,43 @@ impl AppState {
         *guard = Some(recorder);
         drop(guard);
         let stop = Arc::new(AtomicBool::new(false));
-        *self.voice_live_stop.lock().await = Some(stop.clone());
+        let stop_thread = stop.clone();
         let state = self.clone();
         let language = cfg.voice_language.clone();
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("voice-live".into())
             .spawn(move || {
-                voice::run_live_session(engine, shared, language, stop, move |ev| {
+                voice::run_live_session(engine, shared, language, stop_thread, move |ev| {
                     state.emit(ev);
                 });
             })
             .map_err(|e| format!("failed to spawn live voice thread: {e}"))?;
+        *self.voice_live_stop.lock().await = Some((stop, handle));
         Ok(json!({"ok": true}))
     }
 
-    pub async fn voice_cancel(&self) -> Result<Value, String> {
-        if let Some(stop) = self.voice_live_stop.lock().await.take() {
+    async fn stop_voice_live(&self) {
+        let pair = self.voice_live_stop.lock().await.take();
+        if let Some((stop, handle)) = pair {
             stop.store(true, Ordering::Relaxed);
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = handle.join();
+            })
+            .await;
         }
+    }
+
+    pub async fn voice_cancel(&self) -> Result<Value, String> {
+        self.stop_voice_live().await;
         let recorder = self.voice_recorder.lock().await.take();
         if let Some(recorder) = recorder {
             let _ = tokio::task::spawn_blocking(move || recorder.cancel()).await;
         }
-        self.emit(json!({"type": "voice/live", "level": 0.0, "text": "", "recording": false}));
         Ok(json!({"ok": true}))
     }
 
     pub async fn voice_stop(self: &Arc<Self>) -> Result<Value, String> {
-        if let Some(stop) = self.voice_live_stop.lock().await.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
+        self.stop_voice_live().await;
         let recorder = self
             .voice_recorder
             .lock()
@@ -1139,7 +1297,6 @@ impl AppState {
         let (raw, rate) = tokio::task::spawn_blocking(move || recorder.stop())
             .await
             .map_err(|e| e.to_string())??;
-        self.emit(json!({"type": "voice/live", "level": 0.0, "text": "", "recording": false}));
         let duration_ms = if rate > 0 {
             (raw.len() as u64 * 1000 / rate as u64) as u32
         } else {
@@ -1176,6 +1333,24 @@ impl AppState {
             "persianRules": config::DEFAULT_PERSIAN_RULES,
             "defaultConfig": Config::default(),
         })
+    }
+
+    pub async fn shutdown(&self) {
+        let workspaces: Vec<Arc<Workspace>> = self
+            .workspaces
+            .lock()
+            .await
+            .drain()
+            .map(|(_, w)| w)
+            .collect();
+        self.sessions.lock().await.clear();
+        for ws in workspaces {
+            let client = ws.client.clone();
+            tokio::spawn(async move {
+                client.kill().await;
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
 
     pub async fn open_url(&self, url: &str) -> Result<(), String> {
@@ -1295,13 +1470,18 @@ async fn handle_session_update(state: &Arc<AppState>, sid: &str, update: Value) 
         }
         state.emit(json!({"type": "session/update", "sessionId": sid, "update": update}));
     } else {
-        state
-            .orphan_updates
-            .lock()
-            .await
-            .entry(sid.to_string())
-            .or_default()
-            .push(update);
+        let mut map = state.orphan_updates.lock().await;
+        let list = map.entry(sid.to_string()).or_default();
+        list.push(update);
+        if list.len() > 200 {
+            let drop_n = list.len() - 200;
+            list.drain(0..drop_n);
+        }
+        if map.len() > 200 {
+            if let Some(key) = map.keys().find(|k| k.as_str() != sid).cloned() {
+                map.remove(&key);
+            }
+        }
     }
 }
 
@@ -1376,6 +1556,13 @@ mod tests {
         let (name, desc) = parse_skill_frontmatter(text);
         assert_eq!(name.as_deref(), Some("my-skill"));
         assert_eq!(desc.as_deref(), Some("First line second line"));
+    }
+
+    #[test]
+    fn normalizes_linux_paths_and_blocks_traversal() {
+        assert_eq!(normalize_linux_path("/home/a/b/../c"), "/home/a/c");
+        assert_eq!(normalize_linux_path("/home/a/./x//y"), "/home/a/x/y");
+        assert_eq!(normalize_linux_path("/home/a/../../etc"), "/etc");
     }
 
     #[test]

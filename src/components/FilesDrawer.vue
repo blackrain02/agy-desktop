@@ -122,12 +122,22 @@ async function openFile(path: string) {
   }
 }
 
+function confirmDiscard(): boolean {
+  return !dirty.value || confirm(t('unsavedChangesConfirm'))
+}
+
 function backToList() {
+  if (!confirmDiscard()) return
   selectedPath.value = null
   fileData.value = null
   error.value = null
   originalText.value = ''
   editingText.value = ''
+}
+
+function closePanel() {
+  if (!confirmDiscard()) return
+  filesOpen.value = false
 }
 
 async function saveFile() {
@@ -145,8 +155,10 @@ async function saveFile() {
 }
 
 function refresh() {
-  if (selectedPath.value) void openFile(selectedPath.value)
-  else if (currentPath.value) void loadDir(currentPath.value)
+  if (selectedPath.value) {
+    if (!confirmDiscard()) return
+    void openFile(selectedPath.value)
+  } else if (currentPath.value) void loadDir(currentPath.value)
   else void loadDir(rootPath.value)
 }
 
@@ -154,7 +166,7 @@ function onKeydown(e: KeyboardEvent) {
   if (!filesOpen.value) return
   if (e.key === 'Escape') {
     if (selectedPath.value) backToList()
-    else filesOpen.value = false
+    else closePanel()
     return
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && selectedPath.value && isText.value) {
@@ -177,7 +189,16 @@ watch(filesOpen, (open) => {
 watch(
   () => activeProject.value,
   () => {
-    backToList()
+    if (dirty.value) {
+      if (!confirm(t('unsavedChangesConfirm'))) {
+        filesOpen.value = false
+      }
+    }
+    selectedPath.value = null
+    fileData.value = null
+    error.value = null
+    originalText.value = ''
+    editingText.value = ''
     entries.value = []
     currentPath.value = ''
     if (filesOpen.value) void loadDir(rootPath.value)
@@ -194,7 +215,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <div
         v-if="filesOpen"
         class="fixed inset-0 z-[58] bg-black/40 backdrop-blur-[1px]"
-        @mousedown.self="filesOpen = false"
+        @mousedown.self="closePanel()"
       ></div>
     </Transition>
     <Transition name="drawer">
@@ -230,7 +251,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               type="button"
               class="rounded-lg p-2 text-muted transition-colors hover:bg-panel2 hover:text-text"
               :title="t('closePanel')"
-              @click="filesOpen = false"
+              @click="closePanel()"
             >
               <X class="h-3.5 w-3.5" />
             </button>
@@ -370,7 +391,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     v-else-if="isHtml"
                     :srcdoc="editingText"
                     class="h-[500px] w-full rounded-lg border border-border bg-white"
-                    sandbox="allow-scripts allow-same-origin"
+                    sandbox="allow-scripts" referrerpolicy="no-referrer"
                   ></iframe>
                 </div>
                 <textarea
@@ -379,7 +400,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   dir="ltr"
                   spellcheck="false"
                   class="mono h-[560px] w-full resize-none rounded-xl border border-border bg-code-bg p-3 text-[12px] leading-6 outline-none focus:border-accent/40"
-                  @keydown.tab.prevent
                 ></textarea>
               </template>
               <div

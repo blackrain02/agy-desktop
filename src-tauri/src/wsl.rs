@@ -210,6 +210,27 @@ pub fn run_agy_cli(
 }
 
 /// Run a bash script inside WSL (Windows) or locally (Linux dev). Extra args become $1, $2...
+pub fn bash_command(distro: &str, script: &str, args: &[String]) -> std::process::Command {
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("wsl.exe");
+        cmd.args(["-d", distro, "-e", "bash", "-lc", script, "bash"]);
+        cmd.args(args);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::process::CommandExt;
+        let _ = distro;
+        let mut cmd = std::process::Command::new("bash");
+        cmd.args(["-lc", script, "bash"]);
+        cmd.args(args);
+        cmd.process_group(0);
+        cmd
+    }
+}
+
 pub fn run_bash_script(distro: &str, script: &str, args: &[String]) -> Result<CliOutput, String> {
     #[cfg(windows)]
     {
@@ -420,22 +441,75 @@ fi"#;
     }
 }
 
+#[cfg(windows)]
+fn win_quote_arg(arg: &str) -> String {
+    if arg.is_empty() {
+        return "\"\"".into();
+    }
+    if !arg.chars().any(|c| c == ' ' || c == '\t' || c == '"') {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            out.push_str(&"\\".repeat(backslashes));
+            out.push_str("\\\"");
+            backslashes = 0;
+        } else {
+            if backslashes > 0 {
+                out.push_str(&"\\".repeat(backslashes));
+                backslashes = 0;
+            }
+            out.push(ch);
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes));
+    out.push('"');
+    out
+}
+
+#[cfg(windows)]
+fn shell_execute(operation: &str, file: &str, params: Option<&str>) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    let op = wide(operation);
+    let file_w = wide(file);
+    let params_w = params.map(wide);
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file_w.as_ptr(),
+            params_w
+                .as_ref()
+                .map_or(std::ptr::null(), |v| v.as_ptr()),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = result as isize;
+    if code <= 32 {
+        Err(format!("Windows shell execute failed (code {code})"))
+    } else {
+        Ok(())
+    }
+}
+
 pub fn open_login_terminal(distro: &str, agy: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let inner = format!("wsl.exe -d {distro} -e {agy} login");
-        let mut cmd = std::process::Command::new("cmd.exe");
-        cmd.args([
-            "/C",
-            "start",
-            "agy login",
-            "cmd.exe",
-            "/K",
-            &inner,
-        ]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn().map_err(|e| e.to_string())?;
-        Ok(())
+        let params = format!(
+            "-d {} -e {} login",
+            win_quote_arg(distro),
+            win_quote_arg(agy)
+        );
+        shell_execute("open", "wsl.exe", Some(&params))
     }
     #[cfg(not(windows))]
     {
@@ -471,11 +545,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let mut cmd = std::process::Command::new("cmd.exe");
-        cmd.args(["/C", "start", "", url]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn().map_err(|e| e.to_string())?;
-        Ok(())
+        shell_execute("open", url, None)
     }
     #[cfg(not(windows))]
     {

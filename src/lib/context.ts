@@ -24,3 +24,25 @@ export function contextUsage(usage: any): ContextUsage | null {
   if (!Number.isFinite(used) || used < 0 || !Number.isFinite(size) || size <= 0) return null
   return { used, size, percent: Math.round((used / size) * 100) }
 }
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  const totalSec = ms / 1000
+  if (totalSec < 10) return `${totalSec.toFixed(1)}s`
+  if (totalSec < 60) return `${Math.round(totalSec)}s`
+  const m = Math.floor(totalSec / 60)
+  const s = Math.round(totalSec % 60)
+  return `${m}m ${s}s`
+}
+
+export function usageTotal(usage: any): number {
+  if (!usage) return 0
+  const total = Number(usage.totalTokens)
+  if (Number.isFinite(total) && total > 0) return total
+  const input = Number(usage.inputTokens) || 0
+  const output = Number(usage.outputTokens) || 0
+  const thought = Number(usage.thoughtTokens) || 0
+  const sum = input + output + thought
+  return Number.isFinite(sum) && sum > 0 ? sum : 0
+}
