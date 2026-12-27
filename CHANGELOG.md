@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.2 — 2026-12-27
+
+- Fixed the per-response token total: agy’s `totalTokens` includes `cachedReadTokens` (cache hits often make up 90%+ of a long turn). The displayed total now uses uncached `inputTokens + outputTokens` (or subtracts cached read/write tokens when only `totalTokens` is available), matching the input/output/cached breakdown in the tooltip. Added Vitest coverage for cached-token exclusion.
+
 ## v0.5.1 — 2026-12-27
 
 - Fixed markdown table rendering (especially RTL/Persian tables with inline code/URLs): tables are wrapped in a horizontal scroll container with proper table layout, cells keep a sensible minimum width (no more one-character-wide vertical columns), inline code/URLs wrap inside cells, and cell text wraps by words instead of breaking mid-word.

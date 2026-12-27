@@ -36,13 +36,19 @@ export function formatDuration(ms: number): string {
   return `${m}m ${s}s`
 }
 
+// Total non-cached tokens: agy reports uncached inputTokens separately from
+// cachedReadTokens/cachedWriteTokens, while totalTokens includes cached reads (which can be
+// 90%+ of a long turn). Exclude cached tokens so the displayed total reflects actual work.
 export function usageTotal(usage: any): number {
   if (!usage) return 0
-  const total = Number(usage.totalTokens)
-  if (Number.isFinite(total) && total > 0) return total
-  const input = Number(usage.inputTokens) || 0
-  const output = Number(usage.outputTokens) || 0
-  const thought = Number(usage.thoughtTokens) || 0
-  const sum = input + output + thought
-  return Number.isFinite(sum) && sum > 0 ? sum : 0
+  if (usage.inputTokens != null || usage.outputTokens != null) {
+    const input = Number(usage.inputTokens) || 0
+    const output = Number(usage.outputTokens) || 0
+    const sum = input + output
+    return Number.isFinite(sum) && sum > 0 ? sum : 0
+  }
+  const total = Number(usage.totalTokens) || 0
+  const cached = (Number(usage.cachedReadTokens) || 0) + (Number(usage.cachedWriteTokens) || 0)
+  const sum = Math.max(0, total - cached)
+  return Number.isFinite(sum) ? sum : 0
 }
