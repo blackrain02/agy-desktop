@@ -59,3 +59,16 @@ export function tokensPerSecond(totalTokens: number, durationMs: number): number
   }
   return totalTokens / (durationMs / 1000)
 }
+
+// Shorten paths inside the WSL home directory to use a leading "~" for display.
+export function displayPath(path: string | null | undefined, home?: string | null): string {
+  const raw = (path || '').trim()
+  if (!raw) return ''
+  const clean = raw.replace(/\/+$/, '') || '/'
+  const h = (home || '').trim().replace(/\/+$/, '')
+  if (h && h !== '/') {
+    if (clean === h) return '~'
+    if (clean.startsWith(h + '/')) return '~' + clean.slice(h.length)
+  }
+  return clean
+}

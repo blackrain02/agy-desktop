@@ -2,15 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Plus,
-  Settings,
   FolderOpen,
   MessageSquare,
   Search,
   RefreshCw,
-  LogIn,
   Trash2,
   CircleAlert,
-  Users,
   Pin,
   Pencil,
   LoaderCircle,
@@ -19,30 +16,26 @@ import {
   Minimize2,
 } from 'lucide-vue-next'
 import {
-  accountsOpen,
-  activeAccountName,
   activeProject,
   compactSession,
   compactingSessions,
   config,
   deleteSession,
+  displayProjectPath,
   isSessionRunning,
   loadSession,
   loadingSession,
   openGlobalSession,
   projectModalOpen,
   refreshSessions,
-  refreshStatus,
   renameSession,
   sessionDisplayTitle,
   sessions,
   sessionsError,
   sessionsLoading,
-  settingsOpen,
   snapshot,
   sortedSessions,
   startNewDraft,
-  status,
   togglePinSession,
   unreadSessions,
   worktreeModalOpen,
@@ -383,7 +376,7 @@ async function runCompactSession(s: { sessionId: string }) {
               <MessageSquare class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-xs font-medium">{{ titleOf(s) }}</span>
-                <span class="mono mt-0.5 block truncate text-[10px] text-muted" dir="ltr">{{ s.cwd || '' }}</span>
+                <span class="mono mt-0.5 block truncate text-[10px] text-muted" dir="ltr">{{ displayProjectPath(s.cwd) }}</span>
               </span>
             </button>
           </template>
@@ -398,46 +391,5 @@ async function runCompactSession(s: { sessionId: string }) {
       </div>
     </div>
 
-    <!-- footer -->
-    <div class="border-t border-border p-3">
-      <button
-        v-if="status && !status.loggedIn"
-        type="button"
-        class="mb-2 flex w-full items-center gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-start text-[11px] text-danger transition-colors hover:bg-danger/15"
-        @click="refreshStatus()"
-      >
-        <LogIn class="h-3.5 w-3.5 shrink-0" />
-        <span class="min-w-0 flex-1 truncate font-medium">{{ t('notLoggedIn') }} · {{ t('loginCheck') }}</span>
-      </button>
-      <div v-else-if="status" class="mb-2 flex items-center justify-between gap-2 px-1 text-[11px] text-muted">
-        <span class="flex items-center gap-1.5">
-          <span class="h-1.5 w-1.5 rounded-full bg-success" />
-          {{ t('loggedIn') }}
-        </span>
-        <span class="mono text-[10px]" dir="ltr">v{{ status.version }}</span>
-      </div>
-      <button
-        type="button"
-        class="mb-2 flex w-full items-center gap-2 rounded-xl border border-border bg-panel2/40 px-3 py-2 text-start transition-colors hover:bg-panel2"
-        :title="t('accountsTitle')"
-        @click="accountsOpen = true"
-      >
-        <Users class="h-3.5 w-3.5 shrink-0 text-accent" />
-        <span class="min-w-0 flex-1 truncate text-[11px] font-medium" dir="ltr">{{
-          activeAccountName || t('accounts')
-        }}</span>
-        <span class="shrink-0 text-[10px] text-muted">{{ t('switchAccount') }}</span>
-      </button>
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-panel2/50 px-2.5 py-1.5 text-[11px] text-muted transition-colors hover:bg-panel2 hover:text-text"
-          @click="settingsOpen = true"
-        >
-          <Settings class="h-3.5 w-3.5" />
-          {{ t('settings') }}
-        </button>
-      </div>
-    </div>
   </aside>
 </template>

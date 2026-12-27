@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contextUsage, formatDuration, formatTokens, tokensPerSecond, usageTotal } from './context'
+import { contextUsage, displayPath, formatDuration, formatTokens, tokensPerSecond, usageTotal } from './context'
 
 describe('context usage', () => {
   it('computes rounded percentage from used and size', () => {
@@ -34,6 +34,16 @@ describe('context usage', () => {
     expect(usageTotal({ totalTokens: 1000, cachedReadTokens: 900 })).toBe(100)
     expect(usageTotal({ inputTokens: 10, outputTokens: 5, totalTokens: 18 })).toBe(15)
     expect(usageTotal(null)).toBe(0)
+  })
+
+  it('shortens WSL home paths with ~', () => {
+    expect(displayPath('/home/javad/www/demo', '/home/javad')).toBe('~/www/demo')
+    expect(displayPath('/home/javad', '/home/javad')).toBe('~')
+    expect(displayPath('/home/javad/', '/home/javad/')).toBe('~')
+    expect(displayPath('/home/javad2/app', '/home/javad')).toBe('/home/javad2/app')
+    expect(displayPath('/tmp/app', '/home/javad')).toBe('/tmp/app')
+    expect(displayPath('/home/javad/www/demo', '')).toBe('/home/javad/www/demo')
+    expect(displayPath('', '/home/javad')).toBe('')
   })
 
   it('computes tokens per second', () => {

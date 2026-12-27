@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.4 — 2026-12-27
+
+- **App-style right-click behavior**: disabled the WebView2 default browser context menu and browser accelerator keys (no more Back/Reload/Print/Inspect menus), and added a custom app context menu with Cut / Copy / Paste / Select all for inputs, textareas, contenteditable fields and text selections. Right-clicking empty app chrome now does nothing.
+
+## v0.7.3 — 2026-12-27
+
+- **Title bar cleanup & quick actions**: removed the app name and WSL badge; after the logo there are now icon-only Settings, sidebar collapse/expand, Accounts (user) and signed-in status buttons. Clicking the status icon refreshes agy status and its tooltip shows the signed-in state and version.
+- **Sidebar footer moved up**: removed the bottom signed-in row, Accounts button and Settings button; the sidebar can now be collapsed/expanded with persisted state, and the session list gets the full height.
+- Removed the duplicate Command Palette search icon from the main header since the title bar already has the command search pill.
+- Command Palette shortcut now also works inside inputs/composer, uses physical key codes (works on Persian keyboard layouts), and added a single-key alternative `F1` (shown in the title bar pill) alongside `Ctrl+K`.
+- Project paths in the header, drawers, command palette, agent view and settings now shorten the WSL home prefix to `~` (for example `~/www/demo`).
+
 ## v0.7.2 — 2026-12-27
 
 - **Distinct custom title bar**: redesigned the top bar so it no longer resembles the native Windows caption: gradient chrome, logo glow + WSL badge, centered command-palette search pill (`Ctrl+K`), and compact rounded window-control buttons instead of square caption buttons.

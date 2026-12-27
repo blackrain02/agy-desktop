@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { X, GitBranch, LoaderCircle } from 'lucide-vue-next'
 import {
   activeProject,
+  displayProjectPath,
   createWorktreeSession,
   toast,
   worktreeModalOpen,
@@ -51,7 +52,7 @@ async function submit() {
               </div>
               <div>
                 <div class="text-sm font-bold">{{ t('worktreeTitle') }}</div>
-                <div class="mono mt-0.5 max-w-[260px] truncate text-[10.5px] text-muted" dir="ltr">{{ activeProject }}</div>
+                <div class="mono mt-0.5 max-w-[260px] truncate text-[10.5px] text-muted" dir="ltr">{{ displayProjectPath(activeProject) }}</div>
               </div>
             </div>
             <button

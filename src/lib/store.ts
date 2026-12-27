@@ -4,6 +4,7 @@ import type { Config, ModelInfo, Permission, SessionItem, Snapshot, StatusInfo }
 import { addErrorPart, applyConfigEvent, applyUpdate } from './reducer'
 import { lang, t, isRtl } from './i18n'
 import { playDoneDing, primeAudio } from './sound'
+import { displayPath } from './context'
 
 const FALLBACK_MODELS: ModelInfo[] = [
   { modelId: 'gemini-helium-high', name: 'Gemini Helium (High)' },
@@ -77,6 +78,24 @@ export const workspaceLoading = ref(false)
 export const workspaceError = ref<string | null>(null)
 export const filesOpenFileRequest = ref<string | null>(null)
 export const paletteOpen = ref(false)
+export const sidebarCollapsed = ref(false)
+try {
+  if (typeof localStorage !== 'undefined') {
+    sidebarCollapsed.value = localStorage.getItem('agy-desktop.sidebar-collapsed') === '1'
+  }
+} catch {
+  /* ignore */
+}
+export function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('agy-desktop.sidebar-collapsed', sidebarCollapsed.value ? '1' : '0')
+    }
+  } catch {
+    /* ignore */
+  }
+}
 export const compactingSessions = ref<Record<string, boolean>>({})
 export const agentViewOpen = ref(false)
 export const agentViewData = ref<any[]>([])
@@ -931,6 +950,10 @@ export async function signInNewAccount() {
   } finally {
     accountsActionBusy.value = null
   }
+}
+
+export function displayProjectPath(path?: string | null): string {
+  return displayPath(path, status.value?.home)
 }
 
 export function sessionDisplayTitle(sessionId: string, originalTitle?: string | null): string {

@@ -712,3 +712,21 @@ input {
 .titlebar-btn:active:not(:disabled) {
   transform: none;
 }
+
+.sidebar-shell {
+  display: flex;
+  width: 282px;
+  flex: 0 0 auto;
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.18s ease, opacity 0.18s ease;
+}
+.sidebar-shell > aside {
+  width: 282px;
+  height: 100%;
+}
+.sidebar-shell-collapsed {
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+}

@@ -16,7 +16,6 @@ import {
   SquareTerminal,
   FolderKanban,
   Bell,
-  Search,
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 import ChatView from './components/ChatView.vue'
@@ -35,6 +34,7 @@ import WorkspaceDrawer from './components/WorkspaceDrawer.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import AgentViewModal from './components/AgentViewModal.vue'
 import TitleBar from './components/TitleBar.vue'
+import ContextMenu from './components/ContextMenu.vue'
 import {
   activeProject,
   agyError,
@@ -79,7 +79,8 @@ import {
   agentViewOpen,
   paletteOpen,
   toggleAgentView,
-  togglePalette,
+  displayProjectPath,
+  sidebarCollapsed,
   runningSessions,
 } from './lib/store'
 import { t } from './lib/i18n'
@@ -217,7 +218,13 @@ onBeforeUnmount(() => {
     <TitleBar />
 
     <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-      <Sidebar />
+      <div
+        class="sidebar-shell"
+        :class="{ 'sidebar-shell-collapsed': sidebarCollapsed }"
+        :inert="sidebarCollapsed"
+      >
+        <Sidebar />
+      </div>
 
       <main class="flex min-w-0 flex-1 flex-col">
       <!-- top banners -->
@@ -311,21 +318,12 @@ onBeforeUnmount(() => {
             </div>
             <div class="flex items-center gap-1.5 text-[10.5px] text-muted">
               <div v-if="loadingSession" class="skeleton h-2.5 w-40"></div>
-              <span v-else class="truncate" dir="ltr">{{ activeProject }}</span>
+              <span v-else class="truncate" dir="ltr">{{ displayProjectPath(activeProject) }}</span>
             </div>
           </div>
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            class="rounded-lg p-2 text-muted transition-colors hover:bg-panel2 hover:text-text"
-            :title="`${t('commandPalette')} (Ctrl+K)`"
-            data-palette-button
-            @click="togglePalette()"
-          >
-            <Search class="h-3.5 w-3.5" />
-          </button>
           <button
             type="button"
             class="relative rounded-lg p-2 transition-colors"
@@ -472,6 +470,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- modals -->
+    <ContextMenu />
     <PermissionsModal />
     <SettingsModal />
     <ProjectModal />

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { X, RefreshCw, Plug, Settings } from 'lucide-vue-next'
 import {
   activeProject,
+  displayProjectPath,
   mcpData,
   mcpError,
   mcpLoading,
@@ -64,7 +65,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             </div>
             <div class="min-w-0">
               <div class="text-sm font-bold">{{ t('mcpTitle') }}</div>
-              <div class="mt-0.5 truncate text-[10.5px] text-muted" dir="ltr">{{ activeProject }}</div>
+              <div class="mt-0.5 truncate text-[10.5px] text-muted" dir="ltr">{{ displayProjectPath(activeProject) }}</div>
             </div>
           </div>
           <div class="flex shrink-0 items-center gap-1">

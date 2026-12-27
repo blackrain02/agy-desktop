@@ -19,6 +19,7 @@ import {
   accountsOpen,
   activeProject,
   config,
+  displayProjectPath,
   openGlobalSession,
   paletteOpen,
   projectModalOpen,
@@ -85,7 +86,7 @@ const items = computed<PaletteItem[]>(() => {
         key: `proj:${p}`,
         group: 'project',
         label: name,
-        meta: p,
+        meta: displayProjectPath(p),
         icon: FolderOpen,
         run: () => { void selectProject(p) },
       })
@@ -100,7 +101,7 @@ const items = computed<PaletteItem[]>(() => {
         key: `sess:${s.sessionId}`,
         group: 'session',
         label,
-        meta: s.cwd || activeProject.value,
+        meta: displayProjectPath(s.cwd || activeProject.value),
         icon: MessageSquare,
         run: () => { void openGlobalSession({ sessionId: s.sessionId, cwd: s.cwd || activeProject.value }) },
       })
@@ -113,7 +114,7 @@ const items = computed<PaletteItem[]>(() => {
       key: `gsess:${s.sessionId}`,
       group: 'session',
       label: sessionDisplayTitle(s.sessionId, s.title),
-      meta: s.cwd || '',
+      meta: displayProjectPath(s.cwd),
       icon: MessageSquare,
       run: () => { void openGlobalSession({ sessionId: s.sessionId, cwd: s.cwd }) },
     })
@@ -205,15 +206,12 @@ function onGlobalKey(e: KeyboardEvent) {
     close()
     return
   }
-  if ((e.ctrlKey || e.metaKey) && key === 'k') {
-    const el = e.target instanceof HTMLElement ? e.target : null
-    const inPalette = !!el?.closest('[data-command-palette]')
-    const editable =
-      !!el &&
-      (el.isContentEditable ||
-        ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ||
-        !!el.closest('.xterm'))
-    if (editable && !paletteOpen.value && !inPalette) return
+  // Use physical key codes so the shortcut also works on Persian/Arabic keyboard layouts.
+  const ctrlK = (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyK' || key === 'k')
+  const f1 = !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'F1' || key === 'f1')
+  if (ctrlK || f1) {
+    const el = e.target instanceof Element ? e.target : null
+    if (!paletteOpen.value && el?.closest('.xterm')) return
     e.preventDefault()
     paletteOpen.value = !paletteOpen.value
   }

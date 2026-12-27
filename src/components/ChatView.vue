@@ -4,6 +4,7 @@ import { ArrowDown, FolderOpen, X } from 'lucide-vue-next'
 import logoUrl from '../assets/antigravity-logo.svg'
 import {
   activeProject,
+  displayProjectPath,
   loadingSession,
   queuedItems,
   quickSend,
@@ -252,7 +253,7 @@ function openFolder() {
           @click="openFolder()"
         >
           <FolderOpen class="h-3 w-3 shrink-0" />
-          <span class="truncate">{{ activeProject }}</span>
+          <span class="truncate" dir="ltr">{{ displayProjectPath(activeProject) }}</span>
         </button>
         <div class="grid w-full max-w-[600px] gap-2.5 sm:grid-cols-3">
           <button

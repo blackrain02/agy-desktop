@@ -6,6 +6,7 @@ import {
   agentViewError,
   agentViewLoading,
   agentViewOpen,
+  displayProjectPath,
   openGlobalSession,
   permissions,
   refreshAgentView,
@@ -171,7 +172,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     <span v-if="r.error" class="rounded bg-danger-soft px-1.5 py-0.5 text-[9.5px] font-medium text-danger">{{ t('agentViewError') }}</span>
                     <span v-if="r.queuedCount > 0" class="rounded bg-panel2 px-1.5 py-0.5 text-[9.5px] text-muted">{{ t('agentViewQueued', { count: r.queuedCount }) }}</span>
                   </span>
-                  <span class="mono mt-0.5 block truncate text-[10px] text-muted" dir="ltr">{{ r.cwd }}</span>
+                  <span class="mono mt-0.5 block truncate text-[10px] text-muted" dir="ltr">{{ displayProjectPath(r.cwd) }}</span>
                   <span v-if="r.error" class="mt-1 block truncate text-[10.5px] text-danger">{{ r.error }}</span>
                 </span>
                 <span v-if="r.updatedAt" class="shrink-0 text-[10px] text-muted">{{ formatTime(r.updatedAt) }}</span>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-vue-next'
 import {
   activeProject,
+  displayProjectPath,
   changesOpen,
   filesOpen,
   openFileInFilesDrawer,
@@ -138,7 +139,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             </div>
             <div class="min-w-0">
               <div class="text-sm font-bold">{{ t('workspaceTitle') }}</div>
-              <div class="mono mt-0.5 truncate text-[10.5px] text-muted" dir="ltr">{{ activeProject }}</div>
+              <div class="mono mt-0.5 truncate text-[10.5px] text-muted" dir="ltr">{{ displayProjectPath(activeProject) }}</div>
             </div>
           </div>
           <div class="flex shrink-0 items-center gap-1">
@@ -314,7 +315,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 <div v-if="changedFiles.length === 0" class="text-[11px] text-muted">{{ t('noChanges') }}</div>
                 <div v-for="f in changedFiles.slice(0, 12)" :key="f.group + f.path" class="mb-1 flex items-center gap-2 text-[11px] last:mb-0">
                   <span class="mono flex h-4 w-4 shrink-0 items-center justify-center rounded text-[9px] font-bold" :class="statusClass(f.status)">{{ f.status }}</span>
-                  <span class="min-w-0 flex-1 truncate" dir="ltr">{{ f.path }}</span>
+                  <span class="min-w-0 flex-1 truncate" dir="ltr">{{ displayProjectPath(f.path) }}</span>
                 </div>
                 <div v-if="changedFiles.length > 12" class="mt-1 text-[10px] text-muted">+{{ changedFiles.length - 12 }}</div>
               </template>

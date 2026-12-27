@@ -24,6 +24,7 @@ import {
   availableModels,
   checkAppUpdate,
   config,
+  displayProjectPath,
   installAppUpdate,
   logout,
   openFileInFilesDrawer,
@@ -754,7 +755,7 @@ async function doLogout() {
                   <div v-if="activeProject" class="mb-5 max-w-lg rounded-xl border border-border bg-panel2/30 p-3">
                     <div class="mb-1 text-xs font-semibold">{{ t('projectOverridesTitle') }}</div>
                     <p class="mb-3 text-[11px] leading-5 text-muted">
-                      {{ t('projectOverridesHint', { path: activeProject }) }}
+                      {{ t('projectOverridesHint', { path: displayProjectPath(activeProject) }) }}
                     </p>
                     <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                       <label class="text-[11px]">
@@ -1432,7 +1433,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.7.2</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.7.4</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

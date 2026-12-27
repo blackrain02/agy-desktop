@@ -33,7 +33,7 @@ pub fn run(url: String, shutdown: impl FnOnce() + 'static, close_to_tray: std::s
     use tao::window::WindowBuilder;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    use wry::{NewWindowResponse, WebViewBuilder};
+    use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtWindows};
 
     let mut builder = EventLoopBuilder::<AppEvent>::with_user_event();
     let event_loop = builder.build();
@@ -107,6 +107,8 @@ pub fn run(url: String, shutdown: impl FnOnce() + 'static, close_to_tray: std::s
     let ipc_proxy = proxy.clone();
     let webview = WebViewBuilder::new()
         .with_url(&url)
+        .with_default_context_menus(false)
+        .with_browser_accelerator_keys(false)
         .with_ipc_handler(move |request| {
             if !request.uri().to_string().starts_with(&ipc_origin) {
                 return;
