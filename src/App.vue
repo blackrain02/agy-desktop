@@ -11,6 +11,9 @@ import {
   Copy,
   Download,
   FileDiff,
+  Plug,
+  FolderTree,
+  SquareTerminal,
 } from 'lucide-vue-next'
 import Sidebar from './components/Sidebar.vue'
 import ChatView from './components/ChatView.vue'
@@ -21,6 +24,10 @@ import ProjectModal from './components/ProjectModal.vue'
 import PermissionsModal from './components/PermissionsModal.vue'
 import AccountsModal from './components/AccountsModal.vue'
 import ChangesDrawer from './components/ChangesDrawer.vue'
+import McpDrawer from './components/McpDrawer.vue'
+import FilesDrawer from './components/FilesDrawer.vue'
+import TerminalPanel from './components/TerminalPanel.vue'
+import WorktreeModal from './components/WorktreeModal.vue'
 import {
   activeProject,
   agyError,
@@ -38,14 +45,21 @@ import {
   loadingSession,
   openLogin,
   changesOpen,
+  filesOpen,
   gitStatus,
+  mcpData,
+  mcpOpen,
   reconnectAgy,
   refreshStatus,
   running,
   snapshot,
   status,
   toasts,
+  terminalOpen,
   toggleChanges,
+  toggleFilesPanel,
+  toggleMcpPanel,
+  toggleTerminalPanel,
   unreadSessions,
 } from './lib/store'
 import { t } from './lib/i18n'
@@ -62,6 +76,7 @@ const changesCount = computed(() => {
   if (!g?.isRepo) return 0
   return Number(g.total ?? (g.staged?.length || 0) + (g.unstaged?.length || 0) + (g.untracked?.length || 0))
 })
+const mcpCount = computed(() => (mcpData.value?.servers || []).length)
 watch(unreadCount, (n) => {
   document.title = n > 0 ? `(${n}) agy desktop` : 'agy desktop'
 }, { immediate: true })
@@ -232,6 +247,25 @@ onBeforeUnmount(() => disposeApp())
             type="button"
             class="relative rounded-lg p-2 transition-colors"
             :class="
+              mcpOpen
+                ? 'bg-panel2 text-text'
+                : 'text-muted hover:bg-panel2 hover:text-text'
+            "
+            :title="t('mcpTitle')"
+            data-mcp-button
+            @click="toggleMcpPanel()"
+          >
+            <Plug class="h-3.5 w-3.5" />
+            <span
+              v-if="mcpCount > 0"
+              class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold leading-none text-[#0b1020]"
+            >{{ mcpCount > 99 ? '99+' : mcpCount }}</span>
+          </button>
+          <button
+            v-if="activeProject"
+            type="button"
+            class="relative rounded-lg p-2 transition-colors"
+            :class="
               changesOpen
                 ? 'bg-panel2 text-text'
                 : 'text-muted hover:bg-panel2 hover:text-text'
@@ -245,6 +279,36 @@ onBeforeUnmount(() => disposeApp())
               v-if="changesCount > 0"
               class="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold leading-none text-[#0b1020]"
             >{{ changesCount > 99 ? '99+' : changesCount }}</span>
+          </button>
+          <button
+            v-if="activeProject"
+            type="button"
+            class="rounded-lg p-2 transition-colors"
+            :class="
+              filesOpen
+                ? 'bg-panel2 text-text'
+                : 'text-muted hover:bg-panel2 hover:text-text'
+            "
+            :title="t('filesTitle')"
+            data-files-button
+            @click="toggleFilesPanel()"
+          >
+            <FolderTree class="h-3.5 w-3.5" />
+          </button>
+          <button
+            v-if="activeProject"
+            type="button"
+            class="rounded-lg p-2 transition-colors"
+            :class="
+              terminalOpen
+                ? 'bg-panel2 text-text'
+                : 'text-muted hover:bg-panel2 hover:text-text'
+            "
+            :title="t('terminalTitle')"
+            data-terminal-button
+            @click="toggleTerminalPanel()"
+          >
+            <SquareTerminal class="h-3.5 w-3.5" />
           </button>
           <ContextMeter v-if="snapshot?.sessionId || loadingSession" compact />
           <template v-if="snapshot?.sessionId && !loadingSession">
@@ -285,6 +349,7 @@ onBeforeUnmount(() => disposeApp())
       </header>
 
       <ChatView />
+      <TerminalPanel />
       <Composer />
     </main>
 
@@ -294,6 +359,9 @@ onBeforeUnmount(() => disposeApp())
     <ProjectModal />
     <AccountsModal />
     <ChangesDrawer />
+    <McpDrawer />
+    <FilesDrawer />
+    <WorktreeModal />
 
     <!-- toasts -->
     <Teleport to="body">

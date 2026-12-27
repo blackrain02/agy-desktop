@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.0 — 2026-12-27
+
+### Phase 1 workflow features
+- **Worktree sessions**: new button in the sidebar creates an isolated Git worktree (branch + folder under `~/.agy-desktop/worktrees`), adds it as a project and starts a fresh session there so parallel work never touches the main checkout.
+- **Git review workflow**: the changes drawer can now Stage, Unstage, Discard and Commit (with message box) directly; clicking a diff line lets you attach review comments and send them all to the agent in one prompt.
+- **Integrated terminal**: collapsible bottom terminal panel with multiple tabs, command history, clear, timeout handling and a “Send output to agent” button that inserts the last command/output into the composer.
+- **Project files drawer**: file browser with folders/files, text editor with Ctrl+S save, Markdown preview, HTML preview, image/PDF previews and loading skeletons.
+
+### Fixes
+- Context usage meter is now shown only once, in the chat header (removed from the composer footer).
+- Slash `/` menu now includes project/global skills alongside ACP commands, loads them immediately even before a session has commands, and inserts `/skill-name` like the `@` menu.
+- **MCP per project**: project `.mcp.json` (and `.agents/mcp.json`) servers are merged with global `~/.gemini/config/mcp_config.json` and passed to `agy acp` for `session/new`, `session/load` and `session/fork`. A new header Plug button opens the MCP drawer showing the active project/global servers; Settings → agy MCP manager also shows Project/Global scope badges.
+- Composer input direction uses a Persian-aware heuristic so sentences containing English words stay RTL instead of sticking to the left edge.
+
 ## v0.3.5 — 2026-12-24
 
 - **Project changes drawer**: a new button in the chat header opens a right-side drawer showing the current Git branch, ahead/behind counts, staged files, unstaged changes and untracked files. Clicking a file expands its colored unified diff (with loading skeleton, truncation notice and error state); the header button shows a badge with the changed-file count and refreshes after each agent turn or on demand.

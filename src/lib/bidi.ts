@@ -30,3 +30,29 @@ export function calcDirection(text: string): TextDir | null {
 export function textDir(text: string): TextDir {
   return calcDirection(text) || 'ltr'
 }
+
+// Direction for the composer input: keep Persian sentences RTL even when they contain
+// English identifiers/words, without flipping mostly-English text to RTL.
+export function inputDirection(text: string, fallback: TextDir = 'ltr'): TextDir {
+  let rtl = 0
+  let ltr = 0
+  for (const ch of text || '') {
+    const code = ch.codePointAt(0)
+    if (code == null) continue
+    if (
+      (code >= 0x0590 && code <= 0x08ff) ||
+      (code >= 0xfb1d && code <= 0xfdff) ||
+      (code >= 0xfe70 && code <= 0xfeff)
+    ) {
+      rtl++
+    } else if (
+      (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) ||
+      (code >= 0x00c0 && code <= 0x024f)
+    ) {
+      ltr++
+    }
+  }
+  if (!rtl && !ltr) return fallback
+  return rtl > 0 && rtl >= ltr * 0.25 ? 'rtl' : 'ltr'
+}

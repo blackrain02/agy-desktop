@@ -59,6 +59,63 @@ export const gitStatus = ref<any | null>(null)
 export const gitStatusLoading = ref(false)
 export const gitStatusRefreshing = ref(false)
 export const gitStatusError = ref<string | null>(null)
+export const mcpOpen = ref(false)
+export const mcpData = ref<any | null>(null)
+export const mcpLoading = ref(false)
+export const mcpError = ref<string | null>(null)
+export const settingsAgyRequest = ref(false)
+export const worktreeModalOpen = ref(false)
+export const terminalOpen = ref(false)
+export const filesOpen = ref(false)
+export const composerInsert = ref<string | null>(null)
+
+export function toggleTerminalPanel() {
+  terminalOpen.value = !terminalOpen.value
+}
+export function toggleFilesPanel() {
+  filesOpen.value = !filesOpen.value
+}
+export function insertComposerText(text: string) {
+  composerInsert.value = text
+  focusTick.value++
+}
+
+export async function createWorktreeSession(name?: string, branch?: string) {
+  const cwd = activeProject.value
+  if (!cwd) throw new Error('No project selected')
+  const res = await api.post<any>('/api/worktrees', {
+    cwd,
+    name: name && name.trim() ? name.trim() : undefined,
+    branch: branch && branch.trim() ? branch.trim() : undefined,
+  })
+  await addProject(res.path)
+  return res
+}
+
+export async function refreshMcp() {
+  const cwd = activeProject.value
+  if (!cwd) {
+    mcpData.value = null
+    return
+  }
+  if (!mcpData.value) mcpLoading.value = true
+  try {
+    const res = await api.get<any>(`/api/mcp?cwd=${encodeURIComponent(cwd)}`)
+    if (activeProject.value !== cwd) return
+    mcpData.value = res
+    mcpError.value = null
+  } catch (e: any) {
+    if (activeProject.value !== cwd) return
+    mcpError.value = e?.message || String(e)
+  } finally {
+    if (activeProject.value === cwd) mcpLoading.value = false
+  }
+}
+
+export function toggleMcpPanel() {
+  mcpOpen.value = !mcpOpen.value
+  if (mcpOpen.value) void refreshMcp()
+}
 
 export async function refreshGitStatus() {
   const cwd = activeProject.value
@@ -500,6 +557,8 @@ export async function selectProject(path: string) {
   refreshSessions()
   refreshModels()
   resetGitStatus()
+  mcpData.value = null
+  void refreshMcp()
 }
 
 export async function addProject(path: string) {
@@ -512,6 +571,8 @@ export async function addProject(path: string) {
   await refreshSessions()
   await refreshModels()
   resetGitStatus()
+  mcpData.value = null
+  void refreshMcp()
 }
 
 export async function removeProject(path: string) {
@@ -525,6 +586,8 @@ export async function removeProject(path: string) {
     refreshSessions()
     refreshModels()
     resetGitStatus()
+    mcpData.value = null
+    void refreshMcp()
   }
 }
 
@@ -884,6 +947,7 @@ export async function initApp() {
   await refreshStatus()
   await Promise.all([refreshSessions(), refreshModels(), loadAccounts()])
   void refreshGitStatus()
+  void refreshMcp()
   void checkAppUpdate(false)
 }
 

@@ -14,6 +14,7 @@ import {
   Pin,
   Pencil,
   LoaderCircle,
+  GitFork,
 } from 'lucide-vue-next'
 import {
   accountsOpen,
@@ -38,6 +39,7 @@ import {
   status,
   togglePinSession,
   unreadSessions,
+  worktreeModalOpen,
 } from '../lib/store'
 import { formatTime, t } from '../lib/i18n'
 import logoUrl from '../assets/antigravity-logo.svg'
@@ -147,6 +149,15 @@ async function removeSession(s: { sessionId: string; title?: string }) {
             basename(activeProject) || t('project')
           }}</span>
           <ChevronDown class="h-3 w-3 shrink-0 text-muted" />
+        </button>
+        <button
+          type="button"
+          class="flex shrink-0 items-center justify-center rounded-xl border border-border bg-panel2/60 p-2 text-muted transition-colors hover:border-accent/35 hover:text-accent"
+          :title="t('newWorktree')"
+          data-worktree-button
+          @click="worktreeModalOpen = true"
+        >
+          <GitFork class="h-3.5 w-3.5" />
         </button>
       </div>
     </div>

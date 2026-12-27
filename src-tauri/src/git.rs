@@ -203,6 +203,207 @@ fi
         }
         Ok(json!({"diff": diff, "truncated": truncated}))
     }
+    pub async fn git_stage(&self, cwd: &str, paths: Vec<String>) -> Result<Value, String> {
+        if paths.is_empty() {
+            return Err("no files selected".into());
+        }
+        let distro = self.distro.clone();
+        let cwd = cwd.trim().to_string();
+        let script = r#"set -e
+cwd="$1"; shift
+cd "$cwd" 2>/dev/null || exit 3
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 4
+git add -- "$@"
+"#;
+        let mut args = vec![cwd];
+        args.extend(paths);
+        let out = tokio::task::spawn_blocking(move || wsl::run_bash_script(&distro, script, &args))
+            .await
+            .map_err(|e| e.to_string())??;
+        if out.code != 0 {
+            let msg = match out.code {
+                3 => "Project folder does not exist".to_string(),
+                4 => "Not a git repository".to_string(),
+                _ if !out.stderr.trim().is_empty() => out.stderr.trim().to_string(),
+                _ => format!("git add failed (code {})", out.code),
+            };
+            return Err(msg);
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    pub async fn git_unstage(&self, cwd: &str, paths: Vec<String>) -> Result<Value, String> {
+        if paths.is_empty() {
+            return Err("no files selected".into());
+        }
+        let distro = self.distro.clone();
+        let cwd = cwd.trim().to_string();
+        let script = r#"set -e
+cwd="$1"; shift
+cd "$cwd" 2>/dev/null || exit 3
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 4
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  git reset -q HEAD -- "$@"
+else
+  git rm --cached -r -q -- "$@"
+fi
+"#;
+        let mut args = vec![cwd];
+        args.extend(paths);
+        let out = tokio::task::spawn_blocking(move || wsl::run_bash_script(&distro, script, &args))
+            .await
+            .map_err(|e| e.to_string())??;
+        if out.code != 0 {
+            let msg = match out.code {
+                3 => "Project folder does not exist".to_string(),
+                4 => "Not a git repository".to_string(),
+                _ if !out.stderr.trim().is_empty() => out.stderr.trim().to_string(),
+                _ => format!("git unstage failed (code {})", out.code),
+            };
+            return Err(msg);
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    pub async fn git_discard(
+        &self,
+        cwd: &str,
+        paths: Vec<String>,
+        untracked: bool,
+    ) -> Result<Value, String> {
+        if paths.is_empty() {
+            return Err("no files selected".into());
+        }
+        let distro = self.distro.clone();
+        let cwd = cwd.trim().to_string();
+        let script = r#"set -e
+cwd="$1"; flag="$2"; shift 2
+cd "$cwd" 2>/dev/null || exit 3
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 4
+if [ "$flag" = "1" ]; then
+  for p in "$@"; do
+    case "$p" in
+      /*|..|../*|*/../*) echo "invalid path: $p" >&2; exit 5 ;;
+    esac
+    rm -f -- "$p"
+  done
+else
+  git checkout -- "$@"
+fi
+"#;
+        let mut args = vec![cwd, if untracked { "1".to_string() } else { "0".to_string() }];
+        args.extend(paths);
+        let out = tokio::task::spawn_blocking(move || wsl::run_bash_script(&distro, script, &args))
+            .await
+            .map_err(|e| e.to_string())??;
+        if out.code != 0 {
+            let msg = match out.code {
+                3 => "Project folder does not exist".to_string(),
+                4 => "Not a git repository".to_string(),
+                5 => out.stderr.trim().to_string(),
+                _ if !out.stderr.trim().is_empty() => out.stderr.trim().to_string(),
+                _ => format!("git discard failed (code {})", out.code),
+            };
+            return Err(msg);
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    pub async fn git_commit(&self, cwd: &str, message: &str) -> Result<Value, String> {
+        let msg = message.trim();
+        if msg.is_empty() {
+            return Err("Commit message is required".into());
+        }
+        let distro = self.distro.clone();
+        let cwd = cwd.trim().to_string();
+        let msg_owned = msg.to_string();
+        let script = r#"cwd="$1"; msg="$2"
+cd "$cwd" 2>/dev/null || exit 3
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 4
+git commit -m "$msg" 2>&1
+"#;
+        let args = vec![cwd, msg_owned];
+        let out = tokio::task::spawn_blocking(move || wsl::run_bash_script(&distro, script, &args))
+            .await
+            .map_err(|e| e.to_string())??;
+        let combined = if out.stderr.trim().is_empty() {
+            out.stdout.trim().to_string()
+        } else if out.stdout.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else {
+            format!("{}\n{}", out.stdout.trim(), out.stderr.trim())
+        };
+        if out.code != 0 {
+            let msg = match out.code {
+                3 => "Project folder does not exist".to_string(),
+                4 => "Not a git repository".to_string(),
+                _ if !combined.is_empty() => combined,
+                _ => format!("git commit failed (code {})", out.code),
+            };
+            return Err(msg);
+        }
+        Ok(json!({"ok": true, "output": combined}))
+    }
+
+    pub async fn worktree_create(
+        &self,
+        cwd: &str,
+        branch: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Value, String> {
+        let cwd = cwd.trim().to_string();
+        if cwd.is_empty() {
+            return Err("cwd is required".into());
+        }
+        let distro = self.distro.clone();
+        let base = format!("{}/.agy-desktop/worktrees", self.home.trim_end_matches('/'));
+        let branch = branch.unwrap_or("").trim().to_string();
+        let name = name.unwrap_or("").trim().to_string();
+        let script = r#"cwd="$1"; base="$2"; want_branch="$3"; want_name="$4"
+cd "$cwd" 2>/dev/null || { printf 'NO_DIR'; exit 0; }
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { printf 'NOT_REPO'; exit 0; }
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { printf 'NOT_REPO'; exit 0; }
+mkdir -p "$base" || { printf 'NO_BASE'; exit 0; }
+repo=$(basename "$root" | tr -cd 'A-Za-z0-9._-'); [ -n "$repo" ] || repo=repo
+raw=$(printf '%s' "$want_name" | tr -cd 'A-Za-z0-9._-' | cut -c1-32)
+if [ -z "$raw" ] && [ -n "$want_branch" ]; then raw=$(printf '%s' "$want_branch" | tr '/ ' '--' | tr -cd 'A-Za-z0-9._-' | cut -c1-32); fi
+ts=$(date +%Y%m%d-%H%M%S)
+slug="${raw:-wt}"
+branch="$want_branch"
+if [ -z "$branch" ]; then branch="agy/${slug}-${ts}"; fi
+git check-ref-format --branch "$branch" >/dev/null 2>&1 || { printf 'BAD_BRANCH'; exit 0; }
+if git show-ref --verify --quiet "refs/heads/$branch"; then printf 'BRANCH_EXISTS'; exit 0; fi
+path="$base/${repo}-${slug}-${ts}"
+i=1
+while [ -e "$path" ]; do path="$base/${repo}-${slug}-${ts}-$i"; i=$((i+1)); done
+if ! git worktree add -b "$branch" "$path" >/dev/null 2>&1; then printf 'CREATE_FAILED'; exit 0; fi
+printf '%s\n%s\n%s\n' "$path" "$branch" "$root"
+"#;
+        let args = vec![cwd, base, branch, name];
+        let out = tokio::task::spawn_blocking(move || wsl::run_bash_script(&distro, script, &args))
+            .await
+            .map_err(|e| e.to_string())??;
+        let marker = out.stdout.trim();
+        match marker {
+            "NO_DIR" => return Err("Project folder does not exist".into()),
+            "NOT_REPO" => return Err("Not a git repository".into()),
+            "NO_BASE" => return Err("Cannot create worktrees folder".into()),
+            "BAD_BRANCH" => return Err("Invalid branch name".into()),
+            "BRANCH_EXISTS" => return Err("A branch with this name already exists".into()),
+            "CREATE_FAILED" => return Err("git worktree add failed".into()),
+            _ => {}
+        }
+        let lines: Vec<&str> = out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.len() < 3 {
+            return Err("Worktree creation returned unexpected output".into());
+        }
+        Ok(json!({
+            "path": lines[0],
+            "branch": lines[1],
+            "repoRoot": lines[2],
+        }))
+    }
+
 }
 
 #[cfg(test)]

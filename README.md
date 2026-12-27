@@ -40,12 +40,15 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **Conversation**: streaming text and collapsible thoughts, tool call cards (collapsed by default, lazy and size-limited diffs/output, images in tool output), plan cards, error display, token usage.
 - **Permissions**: modal with allow once / allow always / reject / cancel, matching ACP permission options.
 - **Voice input (offline, built-in)**: microphone button next to Send records from your Windows microphone (WASAPI/cpal; device selectable in settings) and transcribes fully offline using the embedded tinyasr `en-fa` model + Silero VAD. While recording you get a live level meter/waveform, live partial transcript, and a timer; language can be auto-detected with the embedded `tinylid` model (`fa`/`en`/`auto`), push-to-talk mode is supported, and recording auto-stops at the configurable maximum duration. The transcript is inserted at the cursor. Audio is processed in memory only and never written to disk or sent anywhere.
-- **Input**: attachments (images and text files), drag & drop, paste images, `/` slash commands from `agy`, and an `@` menu that lists **skills** (from `.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`) plus project files. Selecting a skill inserts `/skill-name` so agy runs it; selecting a file inserts its path.
+- **Input**: attachments (images and text files), drag & drop, paste images, `/` menu with both `agy` commands and **skills** (from `.agents/skills`, `.claude/skills`, `.ai/skills`, `~/.gemini/antigravity-cli/skills`), and an `@` menu listing those skills plus project files. Selecting a skill inserts `/skill-name` so agy runs it; selecting a file inserts its path. The composer detects Persian/Arabic script and keeps mixed sentences RTL.
 - **Persian writing quality**: modern Persian orthography rules appended to each new session via ACP `_meta` system prompt; conservative output normalizer for Arabic letters and ezafe hamza (skips code and URLs).
 - **agy management UI** in **Settings → agy**: login status, login/logout, usage/quota, **Update agy** (`agy update` in WSL), plus dedicated tabs for **MCP servers** (list, enable/disable, remove, add stdio/http), **Plugins** (list, enable/disable, uninstall) and **Agents**, and a raw console for anything else. App updates are checked from GitHub Releases with in-app download/install (the app restarts into the new version).
 - **Built-in account manager** (button in the sidebar footer, no extra tool needed): saved accounts with Gemini/Claude quota bars, switch account (rewrites agy token files securely and restarts workspaces), save current account, delete, refresh quota (runs `agy -p /usage` in an isolated temporary HOME per account), logout, and sign in with a new account. Refreshed OAuth tokens are written back to the saved account file on quota refresh and whenever you switch away from the active account. All stored under `~/.gemini/accounts` in WSL, compatible with existing `agy-switch` data.
 - **Connection resilience**: if `agy acp` exits or crashes, the dead workspace is evicted, the UI shows a disconnect banner with a Reconnect button, and the backend retries automatically with request timeouts.
-- **Project changes drawer**: header button with changed-file count opens a right-side panel with branch info, staged/unstaged/untracked groups and expandable syntax-colored unified diffs (refreshes after each agent turn).
+- **Git review & worktrees**: header changes drawer shows branch info, staged/unstaged/untracked files with expandable colored unified diffs; you can stage, unstage, discard, commit with a message, or click any diff line to leave review comments and send them to the agent. A sidebar button creates an isolated Git worktree project for a fresh parallel session.
+- **Integrated terminal & files**: collapsible bottom terminal with tabs, history and "Send output to agent"; right-side project files drawer with folder navigation, text editor (Ctrl+S), Markdown/HTML/image/PDF previews.
+- **MCP visibility**: header Plug button opens the MCP drawer listing active project (`.mcp.json`) and global MCP servers; project MCP servers are now actually passed to `agy acp` sessions. Settings → agy MCP manager shows Project/Global scope badges.
+- Slash `/` menu lists both agy commands and skills (`@`-style) and inserts `/skill-name`.
 - **Antigravity logo**, Windows window icon and **system tray icon** (Show/Quit menu, left-click restores the window).
 - All network listeners bind to `127.0.0.1` only; tokens stay managed by `agy` inside WSL.
 
@@ -150,6 +153,8 @@ src-tauri/           Rust backend
   src/gui.rs         native Windows window (wry + tao) with Antigravity icon
   src/voice.rs       embedded tinyasr + tinylid models, WASAPI capture (cpal), live partials
   src/update.rs      GitHub Releases update check + self-update on Windows
+  src/mcp.rs         project/global MCP config merge + ACP mcpServers builder
+  src/terminal.rs    WSL command-runner backend for the terminal panel
   src/wsl.rs         wsl.exe process bridge, notifications, `\\wsl.localhost` mapping
   src/config.rs      persisted config + default Persian rules
   src/git.rs         Git status/diff endpoints for the project changes drawer

@@ -29,6 +29,7 @@ import {
   openLogin,
   patchConfig,
   refreshStatus,
+  settingsAgyRequest,
   settingsOpen,
   status,
   toast,
@@ -53,7 +54,7 @@ const devicesLoading = ref(false)
 const voiceDevices = ref<string[]>([])
 const manageTab = ref<'mcp' | 'plugins' | 'agents'>('mcp')
 const manageLoading = ref(false)
-const mcpItems = ref<{ name: string; type: string; status: string; target: string }[]>([])
+const mcpItems = ref<{ name: string; type: string; status: string; target: string; scope?: string; editable?: boolean; sourceFile?: string }[]>([])
 const pluginItems = ref<any[]>([])
 const agentItems = ref<string[]>([])
 const mcpName = ref('')
@@ -85,7 +86,8 @@ const modelOptions = computed<ModelInfo[]>(() => {
 
 watch(settingsOpen, (open) => {
   if (!open) return
-  tab.value = 'general'
+  tab.value = settingsAgyRequest.value ? 'agy' : 'general'
+  settingsAgyRequest.value = false
   form.value = config.value ? (JSON.parse(JSON.stringify(config.value)) as Config) : null
   void loadDefaults()
   void loadAgents()
@@ -135,13 +137,36 @@ async function loadManage() {
   manageLoading.value = true
   try {
     if (manageTab.value === 'mcp') {
-      const res = await api.post('/api/cli', { args: ['mcp', 'list'], cwd: activeProject.value })
-      const lines = String(res.stdout || '').split('\n').map((l: string) => l.trim()).filter(Boolean)
-      const items: { name: string; type: string; status: string; target: string }[] = []
-      for (const line of lines) {
-        if (/^NAME\s/i.test(line)) continue
-        const m = line.match(/^(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/)
-        if (m) items.push({ name: m[1], type: m[2], status: m[3], target: m[4] || '' })
+      const [cfgRes, cliRes] = await Promise.all([
+        api.get(`/api/mcp?cwd=${encodeURIComponent(activeProject.value)}`),
+        api.post('/api/cli', { args: ['mcp', 'list'], cwd: activeProject.value }).catch(() => null),
+      ])
+      const statusMap = new Map<string, string>()
+      if (cliRes?.stdout) {
+        const lines = String(cliRes.stdout).split('\n').map((l: string) => l.trim()).filter(Boolean)
+        for (const line of lines) {
+          if (/^NAME\s/i.test(line)) continue
+          const m = line.match(/^(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/)
+          if (m) statusMap.set(m[1], m[3])
+        }
+      }
+      const items: { name: string; type: string; status: string; target: string; scope?: string; editable?: boolean; sourceFile?: string }[] = []
+      for (const srv of cfgRes?.servers || []) {
+        const scope = srv.scope || 'global'
+        items.push({
+          name: srv.name,
+          type: srv.type || 'stdio',
+          status: scope === 'project' ? 'enabled' : statusMap.get(srv.name) || 'enabled',
+          target: srv.commandLine || srv.url || '',
+          scope,
+          editable: scope !== 'project',
+          sourceFile: srv.sourceFile,
+        })
+      }
+      for (const [name, status] of statusMap) {
+        if (!items.some((i) => i.name === name)) {
+          items.push({ name, type: 'stdio', status, target: '', scope: 'global', editable: true })
+        }
       }
       mcpItems.value = items
     } else if (manageTab.value === 'plugins') {
@@ -820,20 +845,31 @@ async function doLogout() {
                     <template v-else-if="manageTab === 'mcp'">
                       <div v-if="mcpItems.length === 0" class="py-2 text-[11px] text-muted">No MCP servers configured.</div>
                       <div class="mb-3 flex flex-col gap-1.5">
-                        <div v-for="item in mcpItems" :key="item.name" class="flex items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11px]">
+                        <div
+                          v-for="item in mcpItems"
+                          :key="(item.scope || 'global') + ':' + item.name"
+                          class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11px]"
+                          :title="item.sourceFile || ''"
+                        >
                           <span class="mono shrink-0 font-semibold text-text" dir="ltr">{{ item.name }}</span>
+                          <span
+                            class="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                            :class="item.scope === 'project' ? 'bg-accent-soft text-accent' : 'bg-panel2 text-muted'"
+                          >{{ item.scope === 'project' ? t('mcpProjectScope') : t('mcpGlobalScope') }}</span>
                           <span class="shrink-0 rounded bg-panel2 px-1.5 py-0.5 text-[10px] text-muted">{{ item.type }}</span>
                           <span class="min-w-0 flex-1 truncate text-muted mono" dir="ltr">{{ item.target }}</span>
                           <span
                             class="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
                             :class="item.status === 'enabled' ? 'bg-success/10 text-success' : 'bg-panel3 text-muted'"
                           >{{ item.status }}</span>
-                          <button type="button" class="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-text" @click="toggleMcp(item)">
-                            {{ item.status === 'enabled' ? 'Disable' : 'Enable' }}
-                          </button>
-                          <button type="button" class="shrink-0 rounded-md border border-danger/30 px-1.5 py-0.5 text-[10px] text-danger hover:bg-danger-soft" @click="removeMcp(item.name)">
-                            Remove
-                          </button>
+                          <template v-if="item.editable !== false">
+                            <button type="button" class="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-text" @click="toggleMcp(item)">
+                              {{ item.status === 'enabled' ? 'Disable' : 'Enable' }}
+                            </button>
+                            <button type="button" class="shrink-0 rounded-md border border-danger/30 px-1.5 py-0.5 text-[10px] text-danger hover:bg-danger-soft" @click="removeMcp(item.name)">
+                              Remove
+                            </button>
+                          </template>
                         </div>
                       </div>
                       <div class="rounded-lg border border-border/70 bg-panel p-2.5">
@@ -943,7 +979,7 @@ async function doLogout() {
                     </div>
                     <div>
                       <div class="text-sm font-bold">agy desktop</div>
-                      <div class="mono text-[11px] text-muted" dir="ltr">v0.3.5</div>
+                      <div class="mono text-[11px] text-muted" dir="ltr">v0.4.0</div>
                     </div>
                   </div>
                   <p class="text-xs leading-7 text-muted">{{ t('aboutDesc') }}</p>

@@ -239,7 +239,8 @@ impl AppState {
     pub async fn create_session(self: &Arc<Self>, cwd: &str, overrides: &Value) -> Result<SessionSnapshot, String> {
         let ws = self.ensure_workspace(cwd).await?;
         let cfg = self.config.lock().await.clone();
-        let mut params = json!({"cwd": cwd, "mcpServers": []});
+        let mcp_servers = self.acp_mcp_servers(cwd);
+        let mut params = json!({"cwd": cwd, "mcpServers": mcp_servers});
         if cfg.persian_rules_enabled && !cfg.persian_rules.trim().is_empty() {
             params["_meta"] = json!({
                 "antigravity": {"systemPrompt": {"append": cfg.persian_rules}}
@@ -356,7 +357,8 @@ impl AppState {
             .lock()
             .await
             .insert(session_id.to_string(), handle.clone());
-        let mut params = json!({"sessionId": session_id, "cwd": cwd, "mcpServers": []});
+        let mcp_servers = self.acp_mcp_servers(cwd);
+        let mut params = json!({"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers});
         if cfg.persian_rules_enabled && !cfg.persian_rules.trim().is_empty() {
             params["_meta"] = json!({
                 "antigravity": {"systemPrompt": {"append": cfg.persian_rules}}
@@ -578,11 +580,12 @@ impl AppState {
 
     pub async fn fork_session(self: &Arc<Self>, session_id: &str) -> Result<SessionSnapshot, String> {
         let handle = self.get_handle(session_id).await?;
+        let mcp_servers = self.acp_mcp_servers(&handle.cwd);
         let res = handle
             .client
             .request(
                 "session/fork",
-                json!({"sessionId": session_id, "cwd": handle.cwd, "mcpServers": []}),
+                json!({"sessionId": session_id, "cwd": handle.cwd, "mcpServers": mcp_servers}),
             )
             .await?;
         let new_id = res
@@ -907,6 +910,22 @@ impl AppState {
         }
         let text = String::from_utf8_lossy(&bytes).to_string();
         Ok(json!({"isImage": false, "mime": "text/plain", "text": text, "size": bytes.len()}))
+    }
+
+    pub async fn write_host_file(&self, linux_path: &str, content: &str) -> Result<Value, String> {
+        if content.len() > 4 * 1024 * 1024 {
+            return Err("file is too large to save (max 4 MB)".into());
+        }
+        let host = wsl::to_host_path(&self.distro, linux_path);
+        let target = std::path::Path::new(&host);
+        if let Some(parent) = target.parent() {
+            if !parent.exists() {
+                return Err("parent folder does not exist".into());
+            }
+        }
+        std::fs::write(target, content.as_bytes())
+            .map_err(|e| format!("cannot write {linux_path}: {e}"))?;
+        Ok(json!({"ok": true, "size": content.len()}))
     }
 
     pub async fn project_files(&self, cwd: &str, query: &str) -> Result<Vec<String>, String> {

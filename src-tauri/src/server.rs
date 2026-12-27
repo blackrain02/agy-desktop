@@ -70,8 +70,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/fs/read", get(fs_read))
         .route("/api/fs/raw", get(fs_raw))
         .route("/api/files", get(project_files))
+        .route("/api/mcp", get(mcp_list))
         .route("/api/git/status", get(git_status))
         .route("/api/git/diff", post(git_diff))
+        .route("/api/git/stage", post(git_stage))
+        .route("/api/git/unstage", post(git_unstage))
+        .route("/api/git/discard", post(git_discard))
+        .route("/api/git/commit", post(git_commit))
+        .route("/api/worktrees", post(worktree_create))
+        .route("/api/terminal/run", post(terminal_run))
+        .route("/api/fs/write", post(fs_write))
         .route("/api/skills", get(project_skills))
         .route("/api/open", post(open_path))
         .route("/api/open-url", post(open_url))
@@ -437,6 +445,71 @@ async fn project_skills(
     let cwd = q.get("cwd").map(String::as_str).unwrap_or("");
     let skills = state.list_skills(cwd).await?;
     Ok(Json(json!({"skills": skills})))
+}
+
+
+async fn git_stage(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let paths = paths_from_body(&body);
+    Ok(Json(state.git_stage(cwd, paths).await?))
+}
+
+async fn git_unstage(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let paths = paths_from_body(&body);
+    Ok(Json(state.git_unstage(cwd, paths).await?))
+}
+
+async fn git_discard(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let paths = paths_from_body(&body);
+    let untracked = body.get("untracked").and_then(Value::as_bool).unwrap_or(false);
+    Ok(Json(state.git_discard(cwd, paths, untracked).await?))
+}
+
+async fn git_commit(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let message = body.get("message").and_then(Value::as_str).unwrap_or("");
+    Ok(Json(state.git_commit(cwd, message).await?))
+}
+
+fn paths_from_body(body: &Value) -> Vec<String> {
+    body.get("paths")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn worktree_create(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let branch = body.get("branch").and_then(Value::as_str);
+    let name = body.get("name").and_then(Value::as_str);
+    Ok(Json(state.worktree_create(cwd, branch, name).await?))
+}
+
+async fn terminal_run(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let cwd = body.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let command = body.get("command").and_then(Value::as_str).unwrap_or("");
+    let timeout_secs = body.get("timeoutSecs").and_then(Value::as_u64);
+    Ok(Json(state.terminal_run(cwd, command, timeout_secs).await?))
+}
+
+async fn fs_write(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> ApiResult {
+    let path = body.get("path").and_then(Value::as_str).ok_or("path is required")?;
+    let content = body.get("content").and_then(Value::as_str).unwrap_or("");
+    Ok(Json(state.write_host_file(path, content).await?))
+}
+
+async fn mcp_list(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let cwd = q.get("cwd").map(String::as_str).unwrap_or("");
+    Ok(Json(state.mcp_list(cwd).await))
 }
 
 async fn git_status(

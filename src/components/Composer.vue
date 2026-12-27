@@ -18,6 +18,7 @@ import { uid } from '../lib/reducer'
 import {
   activeProject,
   cachedCommands,
+  composerInsert,
   config,
   creating,
   focusTick,
@@ -30,9 +31,9 @@ import {
   toast,
   voiceLive,
 } from '../lib/store'
-import { t } from '../lib/i18n'
+import { lang, t } from '../lib/i18n'
+import { inputDirection } from '../lib/bidi'
 import ModelPicker from './ModelPicker.vue'
-import ContextMeter from './ContextMeter.vue'
 
 const text = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
@@ -45,6 +46,9 @@ const sending = ref(false)
 const slashOpen = ref(false)
 const slashQuery = ref('')
 const slashIndex = ref(0)
+const slashSkills = ref<{ name: string; description?: string; source?: string; path?: string }[]>([])
+let slashSkillsSeq = 0
+const composerDir = computed(() => inputDirection(text.value, lang.value === 'fa' ? 'rtl' : 'ltr'))
 
 const atOpen = ref(false)
 const atQuery = ref('')
@@ -62,17 +66,62 @@ const commands = computed(() => {
   return cachedCommands.value
 })
 
+interface SlashEntry {
+  kind: 'command' | 'skill'
+  name: string
+  description?: string
+  source?: string
+}
+
+const allSlashEntries = computed<SlashEntry[]>(() => {
+  const seen = new Set<string>()
+  const out: SlashEntry[] = []
+  for (const c of commands.value) {
+    if (!c?.name || seen.has(c.name)) continue
+    seen.add(c.name)
+    out.push({ kind: 'command', name: c.name, description: c.description || '' })
+  }
+  for (const s of slashSkills.value) {
+    if (!s?.name || seen.has(s.name)) continue
+    seen.add(s.name)
+    out.push({
+      kind: 'skill',
+      name: s.name,
+      description: s.description || '',
+      source: s.source || '',
+    })
+  }
+  return out
+})
+
 const filteredCommands = computed(() => {
   const q = slashQuery.value.toLowerCase()
-  return commands.value
+  return allSlashEntries.value
     .filter(
       (c) =>
         !q ||
         c.name.toLowerCase().includes(q) ||
         (c.description || '').toLowerCase().includes(q),
     )
-    .slice(0, 12)
+    .slice(0, 20)
 })
+
+async function loadSlashSkills() {
+  const cwd = activeProject.value
+  if (!cwd) {
+    slashSkills.value = []
+    return
+  }
+  const seq = ++slashSkillsSeq
+  try {
+    const res = await api.get(`/api/skills?cwd=${encodeURIComponent(cwd)}`)
+    if (seq === slashSkillsSeq) {
+      slashSkills.value = Array.isArray(res.skills) ? res.skills : []
+    }
+  } catch {
+    if (seq === slashSkillsSeq) slashSkills.value = []
+  }
+}
 
 interface AtEntry {
   kind: 'skill' | 'file'
@@ -122,6 +171,18 @@ watch(focusTick, async () => {
   textarea.value?.focus()
 })
 
+watch(composerInsert, async (val) => {
+  if (!val) return
+  composerInsert.value = null
+  const cur = text.value.trimEnd()
+  text.value = cur ? `${cur}\n${val}` : val
+  await nextTick()
+  adjustHeight()
+  textarea.value?.focus()
+  const pos = text.value.length
+  textarea.value?.setSelectionRange(pos, pos)
+})
+
 watch(slashOpen, (v) => {
   if (v) atOpen.value = false
 })
@@ -133,6 +194,7 @@ function detectSlash() {
     slashQuery.value = m[1] || ''
     slashIndex.value = Math.min(slashIndex.value, Math.max(0, filteredCommands.value.length - 1))
     atOpen.value = false
+    if (slashSkills.value.length === 0) void loadSlashSkills()
   } else {
     slashOpen.value = false
   }
@@ -550,8 +612,15 @@ function onWindowMouseUp() {
   if (config.value?.voicePushToTalk && recording.value) void stopMic()
 }
 
-onMounted(() => window.addEventListener('mouseup', onWindowMouseUp))
+onMounted(() => {
+  window.addEventListener('mouseup', onWindowMouseUp)
+  void loadSlashSkills()
+})
 onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
+
+watch(activeProject, () => {
+  void loadSlashSkills()
+})
 
 </script>
 
@@ -566,7 +635,7 @@ onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
         >
           <div class="flex items-center gap-1.5 border-b border-border/70 px-3 py-2 text-[10.5px] font-medium text-muted">
             <span class="mono text-accent">/</span>
-            {{ t('commands') }}
+            {{ t('commandsAndSkills') }}
           </div>
           <div class="max-h-64 overflow-y-auto p-1.5">
             <div v-if="filteredCommands.length === 0" class="px-3 py-3 text-center text-xs text-muted">
@@ -574,15 +643,20 @@ onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
             </div>
             <button
               v-for="(cmd, idx) in filteredCommands"
-              :key="cmd.name"
+              :key="cmd.kind + ':' + cmd.name"
               type="button"
               class="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-panel2"
               :class="idx === slashIndex ? 'bg-accent-soft' : ''"
               @mouseenter="slashIndex = idx"
               @mousedown.prevent="chooseCommand(cmd.name)"
             >
+              <Sparkles v-if="cmd.kind === 'skill'" class="mt-1 h-3 w-3 shrink-0 text-accent" />
               <span class="mono shrink-0 text-xs font-semibold text-accent" dir="ltr">/{{ cmd.name }}</span>
               <span class="min-w-0 flex-1 text-[11px] leading-5 text-muted line-clamp-2">{{ cmd.description }}</span>
+              <span
+                v-if="cmd.kind === 'skill'"
+                class="shrink-0 rounded bg-panel2 px-1.5 py-0.5 text-[9.5px] text-muted"
+              >{{ t('skill') }}</span>
             </button>
           </div>
         </div>
@@ -669,7 +743,7 @@ onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
         <textarea
           ref="textarea"
           v-model="text"
-          dir="auto"
+          :dir="composerDir"
           rows="1"
           :placeholder="t('placeholder')"
           class="block max-h-[200px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[0.93rem] leading-7 text-text outline-none placeholder:text-muted/70"
@@ -699,7 +773,6 @@ onBeforeUnmount(() => window.removeEventListener('mouseup', onWindowMouseUp))
               @change="onFileChange"
             />
             <ModelPicker />
-            <ContextMeter />
             <span class="hidden min-w-0 items-center gap-1 truncate text-[10.5px] text-muted/75 2xl:flex">
               <CornerDownLeft class="h-3 w-3 shrink-0" />
               {{ t('inputHint') }}
