@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { Search } from 'lucide-vue-next'
 import logoUrl from '../assets/antigravity-logo.svg'
+import { togglePalette } from '../lib/store'
 import { t } from '../lib/i18n'
 
 const isDesktopShell = typeof window !== 'undefined' && !!window.ipc?.postMessage
@@ -29,6 +31,10 @@ function onTitlebarDoubleClick(e: MouseEvent) {
   send('toggle-maximize')
 }
 
+function openPalette() {
+  togglePalette()
+}
+
 function minimize() {
   send('minimize')
 }
@@ -55,20 +61,43 @@ onBeforeUnmount(() => window.removeEventListener('agy-window-state', onWindowSta
 <template>
   <header
     v-if="isDesktopShell"
-    class="titlebar flex h-9 shrink-0 select-none items-center border-b border-border/70 bg-panel"
+    dir="ltr"
+    class="titlebar relative flex h-10 shrink-0 select-none items-center border-b border-border/60"
     data-titlebar
     @mousedown="onTitlebarMouseDown"
     @dblclick="onTitlebarDoubleClick"
   >
-    <div class="flex min-w-0 items-center gap-2 ps-3">
-      <img :src="logoUrl" alt="" class="pointer-events-none h-4 w-4 shrink-0 object-contain" draggable="false" />
-      <span class="pointer-events-none truncate text-[11.5px] font-semibold tracking-wide text-text/90">agy desktop</span>
+    <div class="flex shrink-0 items-center gap-2 ps-3">
+      <img
+        :src="logoUrl"
+        alt=""
+        class="titlebar-logo pointer-events-none h-[18px] w-[18px] shrink-0 object-contain"
+        draggable="false"
+      />
+      <span class="pointer-events-none text-xs font-semibold tracking-wide text-text/95">agy desktop</span>
+      <span
+        class="pointer-events-none rounded-md border border-accent/25 bg-accent-soft px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider text-accent"
+      >WSL</span>
     </div>
-    <div class="min-w-0 flex-1 self-stretch"></div>
-    <div class="flex h-full shrink-0 items-center" data-no-drag>
+
+    <div class="flex min-w-0 flex-1 justify-center px-3">
       <button
         type="button"
-        class="titlebar-btn flex h-full w-[46px] items-center justify-center text-muted transition-colors hover:bg-panel2 hover:text-text"
+        class="flex h-7 w-full max-w-[340px] items-center gap-2 rounded-xl border border-border/70 bg-panel2/50 px-2.5 text-[11px] text-muted transition-colors hover:border-accent/40 hover:bg-panel2 hover:text-text"
+        :title="`${t('commandPalette')} (Ctrl+K)`"
+        data-titlebar-command
+        @click.stop="openPalette()"
+      >
+        <Search class="h-3 w-3 shrink-0 text-accent/80" />
+        <span class="min-w-0 flex-1 truncate text-start" dir="auto">{{ t('commandPalettePlaceholder') }}</span>
+        <kbd class="mono hidden shrink-0 rounded-md border border-border bg-panel px-1.5 py-px text-[9px] text-muted sm:inline">Ctrl K</kbd>
+      </button>
+    </div>
+
+    <div class="flex h-full shrink-0 items-center gap-1 pe-2" data-no-drag>
+      <button
+        type="button"
+        class="titlebar-btn flex h-7 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel2 hover:text-text"
         :title="t('windowMinimize')"
         :aria-label="t('windowMinimize')"
         data-titlebar-minimize
@@ -80,7 +109,7 @@ onBeforeUnmount(() => window.removeEventListener('agy-window-state', onWindowSta
       </button>
       <button
         type="button"
-        class="titlebar-btn flex h-full w-[46px] items-center justify-center text-muted transition-colors hover:bg-panel2 hover:text-text"
+        class="titlebar-btn flex h-7 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel2 hover:text-text"
         :title="maximized ? t('windowRestore') : t('windowMaximize')"
         :aria-label="maximized ? t('windowRestore') : t('windowMaximize')"
         data-titlebar-maximize
@@ -96,7 +125,7 @@ onBeforeUnmount(() => window.removeEventListener('agy-window-state', onWindowSta
       </button>
       <button
         type="button"
-        class="titlebar-btn titlebar-close flex h-full w-[46px] items-center justify-center text-muted transition-colors hover:bg-[#e81123] hover:text-white"
+        class="titlebar-btn flex h-7 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-[#e81123] hover:text-white"
         :title="t('windowClose')"
         :aria-label="t('windowClose')"
         data-titlebar-close

@@ -694,7 +694,20 @@ input {
 }
 
 .titlebar {
+  background: linear-gradient(90deg, var(--panel) 0%, var(--bg) 42%, var(--panel) 100%);
   -webkit-app-region: no-drag;
+}
+.titlebar::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-soft), transparent);
+  pointer-events: none;
+}
+.titlebar-logo {
+  filter: drop-shadow(0 0 6px rgba(122, 162, 255, 0.35));
 }
 .titlebar-btn:active:not(:disabled) {
   transform: none;

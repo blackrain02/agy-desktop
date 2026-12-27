@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.2 — 2026-12-27
+
+- **Distinct custom title bar**: redesigned the top bar so it no longer resembles the native Windows caption: gradient chrome, logo glow + WSL badge, centered command-palette search pill (`Ctrl+K`), and compact rounded window-control buttons instead of square caption buttons.
+
 ## v0.7.1 — 2026-12-27
 
 - **Custom frameless window**: replaced the default Windows title bar with a 36px in-app title bar (logo + app name + custom minimize / maximize-restore / close buttons, drag-anywhere title bar, double-click to maximize, native drop shadow and resize borders, close-to-tray preserved).
