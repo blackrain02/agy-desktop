@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.0 — 2026-12-27
+
+### Features
+- **Per-project overrides** in Settings → General: override sandbox, extra workspace directories (`--add-dir`), default customizations and IDE MCP per active project while inheriting global defaults for untouched fields.
+- **Agent View** (header bell button, with attention badge): modal listing sessions waiting for approval, running now, unread, queued, or failed; click a row to jump to that session even across projects.
+- **Command Palette** (`Ctrl+K` or header search button): search and run app actions, switch projects, and open current or global sessions.
+- **agy permission rules editor** in Settings → agy: read and save `allow` / `ask` / `deny` lists in `~/.gemini/antigravity-cli/settings.json` while preserving all other settings; rules are validated (max 500 rules / 1024 bytes, control characters rejected) and written atomically with mode `0600`.
+- **Subagents & tasks panel** in the Workspace drawer showing recent subagent/workflow/task tool calls with live status.
+- **Compact session** action on sidebar sessions (disabled for running sessions, with per-session concurrency guard).
+- Plugin list shows **needs review** badges and hook counts.
+
+### Security & reliability
+- `write_secure_text` now streams sensitive payloads over stdin (no argv exposure), rejects symlinks and non-regular files, writes atomically on both Windows and Linux dev paths, sets mode `0600`, and handles child-process/write errors cleanly.
+- Added `read_secure_text` and routed `settings.json` reads/writes through WSL so a stopped/unreachable WSL can no longer be mistaken for a missing file and wipe existing settings; invalid JSON and symlinks surface explicit errors.
+- Hardened project override parsing (key length, control characters, 200-project cap) and normalized the root `/` project key consistently across backend, host MCP context and frontend.
+- Command Palette no longer shows stale global-search results after closing/reopening, ignores `Ctrl+K` inside editable fields and the terminal, closes with `Escape`, and keeps keyboard selection in range.
+- No auth/XSS/shell-injection issues found in the new endpoints; new routes require the bearer token and do not accept query-string tokens.
+
 ## v0.6.3 — 2026-12-27
 
 - **Race-free context bridge writes**: each context file write uses a unique temp filename (`<pid>.<seq>.tmp` backed by an `AtomicU64` counter) before atomic rename, so concurrent calls in the same process can no longer collide on the same temp file.
