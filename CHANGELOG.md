@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.3 — 2026-12-27
+
+- **Race-free context bridge writes**: each context file write uses a unique temp filename (`<pid>.<seq>.tmp` backed by an `AtomicU64` counter) before atomic rename, so concurrent calls in the same process can no longer collide on the same temp file.
+
 ## v0.6.2 — 2026-12-27
 
 - **Host context safety**: terminal output redaction now happens inside the same `host_context` mutex guard as the merge, so concurrent updates cannot skip redaction.

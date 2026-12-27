@@ -3,9 +3,12 @@ use crate::wsl;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
+
+static CONTEXT_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const SERVER_SCRIPT: &str = r#"
 import socket, sys, threading, json
@@ -141,9 +144,10 @@ impl AppState {
             "workspace": self.workspace_snapshot.try_lock().ok().map(|g| g.clone()).unwrap_or(Value::Null),
         });
         if let Ok(text) = serde_json::to_string(&payload) {
+            let seq = CONTEXT_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
             let tmp = self
                 .host_context_file_host
-                .with_extension(format!("{}.tmp", std::process::id()));
+                .with_extension(format!("{}.{seq}.tmp", std::process::id()));
             if std::fs::write(&tmp, &text).is_ok() {
                 if std::fs::rename(&tmp, &self.host_context_file_host).is_err() {
                     let _ = std::fs::write(&self.host_context_file_host, &text);
