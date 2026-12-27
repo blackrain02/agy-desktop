@@ -692,3 +692,10 @@ input {
 .terminal-host .xterm-viewport {
   overflow-y: auto !important;
 }
+
+.titlebar {
+  -webkit-app-region: no-drag;
+}
+.titlebar-btn:active:not(:disabled) {
+  transform: none;
+}

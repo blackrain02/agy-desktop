@@ -130,3 +130,9 @@ export interface Attachment {
   block: any
   preview?: string
 }
+
+declare global {
+  interface Window {
+    ipc?: { postMessage: (message: string) => void }
+  }
+}

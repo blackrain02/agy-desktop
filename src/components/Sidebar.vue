@@ -49,7 +49,6 @@ import {
 } from '../lib/store'
 import { api } from '../lib/api'
 import { formatTime, t } from '../lib/i18n'
-import logoUrl from '../assets/antigravity-logo.svg'
 
 const search = ref('')
 const editingId = ref<string | null>(null)
@@ -167,23 +166,8 @@ async function runCompactSession(s: { sessionId: string }) {
 
 <template>
   <aside class="flex h-full w-[282px] shrink-0 flex-col border-e border-border bg-panel">
-    <!-- brand -->
-    <div class="flex items-center justify-between px-4 pb-2 pt-4">
-      <div class="flex h-9 w-9 shrink-0 items-center justify-center" title="agy desktop">
-        <img :src="logoUrl" alt="agy" class="h-9 w-9 object-contain" />
-      </div>
-      <button
-        type="button"
-        class="rounded-lg p-2 text-muted transition-colors hover:bg-panel2 hover:text-text"
-        :title="t('settings')"
-        @click="settingsOpen = true"
-      >
-        <Settings class="h-4 w-4" />
-      </button>
-    </div>
-
     <!-- new session + project switcher -->
-    <div class="relative px-3 pb-3 pt-1">
+    <div class="relative px-3 pb-3 pt-3">
       <div class="flex items-center gap-1.5">
         <button
           type="button"

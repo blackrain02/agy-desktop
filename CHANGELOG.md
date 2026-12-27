@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.1 — 2026-12-27
+
+- **Custom frameless window**: replaced the default Windows title bar with a 36px in-app title bar (logo + app name + custom minimize / maximize-restore / close buttons, drag-anywhere title bar, double-click to maximize, native drop shadow and resize borders, close-to-tray preserved).
+- **Taskbar progress while working**: indeterminate Windows taskbar progress bar appears under the app icon whenever any session is running (or a session is being created) and clears when idle; state is reapplied after restoring from the tray.
+- Removed the duplicated sidebar brand row and moved branding into the custom title bar.
+
 ## v0.7.0 — 2026-12-27
 
 ### Features

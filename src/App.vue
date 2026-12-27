@@ -34,6 +34,7 @@ import WorktreeModal from './components/WorktreeModal.vue'
 import WorkspaceDrawer from './components/WorkspaceDrawer.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import AgentViewModal from './components/AgentViewModal.vue'
+import TitleBar from './components/TitleBar.vue'
 import {
   activeProject,
   agyError,
@@ -107,6 +108,24 @@ const needsYouCount = computed(() => {
 watch(unreadCount, (n) => {
   document.title = n > 0 ? `(${n}) agy desktop` : 'agy desktop'
 }, { immediate: true })
+
+const taskbarBusy = computed(
+  () =>
+    creating.value ||
+    running.value ||
+    Object.values(runningSessions.value).some(Boolean),
+)
+watch(
+  taskbarBusy,
+  (busy) => {
+    try {
+      window.ipc?.postMessage(busy ? 'taskbar:busy' : 'taskbar:idle')
+    } catch {
+      /* ignore */
+    }
+  },
+  { immediate: true },
+)
 
 function exportCurrentSession() {
   const snap = snapshot.value
@@ -194,10 +213,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex h-screen w-screen overflow-hidden bg-bg text-text">
-    <Sidebar />
+  <div class="flex h-screen w-screen flex-col overflow-hidden bg-bg text-text">
+    <TitleBar />
 
-    <main class="flex min-w-0 flex-1 flex-col">
+    <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <Sidebar />
+
+      <main class="flex min-w-0 flex-1 flex-col">
       <!-- top banners -->
       <div
         v-if="status && !status.agyFound"
@@ -443,10 +465,11 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <ChatView />
-      <TerminalPanel />
-      <Composer />
-    </main>
+        <ChatView />
+        <TerminalPanel />
+        <Composer />
+      </main>
+    </div>
 
     <!-- modals -->
     <PermissionsModal />

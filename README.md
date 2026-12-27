@@ -57,7 +57,7 @@ If you use a non-default WSL distro, set its name in **Settings → General → 
 - **Integrated real PTY terminal & files**: collapsible bottom xterm.js terminal backed by a real WSL PTY over WebSocket (tabs, persistent `cd`/env, ANSI colors, Ctrl+C, resize, “Send output to agent”); right-side project files drawer with folder navigation, text editor (Ctrl+S, Tab indent), Markdown/HTML/image/PDF previews.
 - **MCP visibility**: header Plug button opens the MCP drawer listing active project (`.mcp.json`) and global MCP servers; project MCP servers are now actually passed to `agy acp` sessions. Settings → agy MCP manager shows Project/Global scope badges.
 - Slash `/` menu lists both agy commands and skills (`@`-style) and inserts `/skill-name`.
-- **Antigravity logo**, Windows window icon and **system tray icon** (Show/Quit menu, left-click restores the window).
+- **Custom frameless window** with an in-app title bar (drag region, double-click maximize, minimize/maximize/close controls, native shadow and resize borders) plus an **animated Windows taskbar progress bar** while any agent session is working. **Antigravity logo**, Windows window icon and **system tray icon** (Show/Quit menu, left-click restores the window).
 - All network listeners bind to `127.0.0.1` only; tokens stay managed by `agy` inside WSL.
 
 ## Usage tips
