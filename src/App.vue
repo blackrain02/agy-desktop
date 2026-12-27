@@ -65,6 +65,7 @@ import {
   refreshStatus,
   running,
   snapshot,
+  sessions,
   status,
   toasts,
   terminalOpen,
@@ -88,7 +89,24 @@ import { t } from './lib/i18n'
 const pageTitle = computed(() => {
   const snap = snapshot.value
   if (!snap) return t('newSession')
-  return config.value?.sessionTitles?.[snap.sessionId] || snap.title || t('newSession')
+  const custom = config.value?.sessionTitles?.[snap.sessionId]
+  if (custom) return custom
+  let title = String(snap.title || '').trim()
+  if (!title) {
+    const item = sessions.value.find((s) => s.sessionId === snap.sessionId)
+    title = String(item?.title || '').trim()
+  }
+  if (!title) {
+    for (const msg of snap.messages || []) {
+      if (msg?.role !== 'user') continue
+      const text = String(msg.text || '').replace(/\s+/g, ' ').trim()
+      if (text) {
+        title = text.slice(0, 80)
+        break
+      }
+    }
+  }
+  return title || t('newSession')
 })
 
 const unreadCount = computed(() => Object.keys(unreadSessions.value).length)

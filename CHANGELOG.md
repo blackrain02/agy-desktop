@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.5 — 2026-12-27
+
+- **Session title fallback in header**: when `session/load` returns a snapshot without a title (common for sessions whose title only exists in `session/list`), the header now falls back to the sidebar session title and then the first user message instead of showing "New session".
+
 ## v0.7.4 — 2026-12-27
 
 - **App-style right-click behavior**: disabled the WebView2 default browser context menu and browser accelerator keys (no more Back/Reload/Print/Inspect menus), and added a custom app context menu with Cut / Copy / Paste / Select all for inputs, textareas, contenteditable fields and text selections. Right-clicking empty app chrome now does nothing.
