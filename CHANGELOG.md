@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.8 — 2026-12-31
+
+- **Fixed long inline code / URLs overflowing the chat page**: inline code no longer uses `white-space: nowrap`; it now wraps safely inside the message column (`pre-wrap` + `overflow-wrap: anywhere` + cloned box decoration), with matching wrapping/constraints for links, paragraphs and the markdown container. Long percent-encoded URLs in RTL/Persian replies now stay inside the chat instead of spilling past the sidebar/window edge.
+
 ## v0.7.7 — 2026-12-27
 
 - **Instant optimistic message on send**: pressing Send (or a suggestion) now immediately clears the composer, shows the user bubble in the chat and starts the working/thinking indicator — even while a new agy session/workspace is still being created. When the backend `session/user_message` event arrives (or steering/queued/error resolves), the optimistic bubble is replaced by the real message. If sending fails, the message and attachments are restored to the composer.
